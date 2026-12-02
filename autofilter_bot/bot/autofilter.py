@@ -40,6 +40,40 @@ logger = logging.getLogger(__name__)
 AUTOFILTER_RESULTS: dict[str, dict[str, Any]] = {}
 
 
+def _extract_reply_owner_id(message: Message | None) -> int | None:
+    """Return the user ID of the original query message if this message is a reply."""
+    if not message:
+        return None
+    reply_msg = getattr(message, "reply_to_message", None)
+    reply_user = getattr(reply_msg, "from_user", None)
+    uid = getattr(reply_user, "id", None)
+    return int(uid) if uid is not None else None
+
+
+async def _check_group_requester(query: CallbackQuery, query_key: str) -> bool:
+    """In groups/supergroups, restrict result interactions to the user who sent the query."""
+    message = getattr(query, "message", None)
+    chat = getattr(message, "chat", None)
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return True
+
+    data = AUTOFILTER_RESULTS.get(query_key)
+    owner_id = data.get("user_id") if data else None
+    if owner_id is None:
+        owner_id = _extract_reply_owner_id(message)
+        if owner_id is not None and data is not None:
+            data["user_id"] = owner_id
+
+    clicker = getattr(query, "from_user", None)
+    if owner_id is not None and clicker and int(clicker.id) != int(owner_id):
+        try:
+            await query.answer("This is not your request. Send your own.", show_alert=True)
+        except RPCError:
+            pass
+        return False
+    return True
+
+
 async def _auto_delete_message(client: Client, chat_id: int | str, message_id: int, delay_seconds: int) -> None:
     """Safely delete search response in groups after delay to prevent chat clutter."""
     if delay_seconds <= 0:
@@ -151,6 +185,8 @@ async def process_search_query(
         "query": query_text,
         "title_page": 1,
         "active_idx": None,
+        "user_id": int(user.id) if user else None,
+        "reply_to_id": int(message.id),
     }
 
     # 4. Build Step 1: Clean Title Selection List (No TMDB info)
@@ -290,6 +326,9 @@ async def render_selected_title(
     if user:
         await db.save_user(user.id, user.username, user.first_name)
 
+    if not await _check_group_requester(query, query_key):
+        return
+
     data = AUTOFILTER_RESULTS.get(query_key)
     if not data:
         # Auto-recover from message text/caption
@@ -300,11 +339,14 @@ async def render_selected_title(
             files = await db.search_files(query_text)
             if files:
                 grouped_list = group_files_by_title(files, query_text)
+                reply_msg = getattr(query.message, "reply_to_message", None)
                 data = {
                     "grouped": grouped_list,
                     "query": query_text,
                     "title_page": 1,
                     "active_idx": None,
+                    "user_id": _extract_reply_owner_id(query.message),
+                    "reply_to_id": getattr(reply_msg, "id", None) or getattr(query.message, "reply_to_message_id", None),
                 }
                 AUTOFILTER_RESULTS[query_key] = data
 
@@ -399,10 +441,20 @@ async def render_selected_title(
         except RPCError:
             pass
 
+    reply_to_id = data.get("reply_to_id") or getattr(query.message, "reply_to_message_id", None)
     rendered = False
     if photo and (photo.startswith("http") or os.path.exists(photo)):
         try:
-            sent = await client.send_photo(chat_id, photo=photo, caption=photo_caption, reply_markup=keyboard)
+            try:
+                sent = await client.send_photo(
+                    chat_id,
+                    photo=photo,
+                    caption=photo_caption,
+                    reply_markup=keyboard,
+                    reply_to_message_id=reply_to_id,
+                )
+            except RPCError:
+                sent = await client.send_photo(chat_id, photo=photo, caption=photo_caption, reply_markup=keyboard)
             rendered = True
             try:
                 await query.message.delete()
@@ -421,7 +473,15 @@ async def render_selected_title(
             await query.message.edit_text(photo_caption, reply_markup=keyboard)
         except Exception:
             try:
-                await client.send_message(chat_id, text=photo_caption, reply_markup=keyboard)
+                try:
+                    await client.send_message(
+                        chat_id,
+                        text=photo_caption,
+                        reply_markup=keyboard,
+                        reply_to_message_id=reply_to_id,
+                    )
+                except RPCError:
+                    await client.send_message(chat_id, text=photo_caption, reply_markup=keyboard)
             except Exception as exc:
                 logger.error("Failed to render Step 2 even with text: %s", exc)
 
@@ -447,18 +507,16 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
     # -------------------------------------------------------------
     @app.on_callback_query(filters.regex(r"^page_t:"))
     async def handle_title_pagination(client: Client, query: CallbackQuery) -> None:
-        try:
-            await query.answer()
-        except RPCError:
-            pass
+        parts = query.data.split(":")
+        page = int(parts[1])
+        query_key = parts[2]
+
+        if not await _check_group_requester(query, query_key):
+            return
 
         user = query.from_user
         if user:
             await db.save_user(user.id, user.username, user.first_name)
-
-        parts = query.data.split(":")
-        page = int(parts[1])
-        query_key = parts[2]
 
         data = AUTOFILTER_RESULTS.get(query_key)
         if not data:
@@ -490,11 +548,6 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
     @app.on_callback_query(filters.regex(r"^sel_t:"))
     async def handle_title_selection(client: Client, query: CallbackQuery) -> None:
         try:
-            await query.answer()
-        except RPCError:
-            pass
-
-        try:
             user = query.from_user
             if user:
                 await db.save_user(user.id, user.username, user.first_name)
@@ -516,18 +569,16 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
     # -------------------------------------------------------------
     @app.on_callback_query(filters.regex(r"^back_t:"))
     async def handle_back_to_titles(client: Client, query: CallbackQuery) -> None:
-        try:
-            await query.answer()
-        except RPCError:
-            pass
+        parts = query.data.split(":")
+        query_key = parts[1]
+        title_page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
+
+        if not await _check_group_requester(query, query_key):
+            return
 
         user = query.from_user
         if user:
             await db.save_user(user.id, user.username, user.first_name)
-
-        parts = query.data.split(":")
-        query_key = parts[1]
-        title_page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
 
         data = AUTOFILTER_RESULTS.get(query_key)
         if not data:
@@ -539,11 +590,14 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
                 files = await db.search_files(extracted_title)
                 if files:
                     grouped_list = group_files_by_title(files, extracted_title)
+                    reply_msg = getattr(query.message, "reply_to_message", None)
                     data = {
                         "grouped": grouped_list,
                         "query": extracted_title,
                         "title_page": title_page,
                         "active_idx": None,
+                        "user_id": _extract_reply_owner_id(query.message),
+                        "reply_to_id": getattr(reply_msg, "id", None) or getattr(query.message, "reply_to_message_id", None),
                     }
                     AUTOFILTER_RESULTS[query_key] = data
 
@@ -554,6 +608,7 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
         data["active_idx"] = None
         grouped_list = data["grouped"]
         query_text = data.get("query", "")
+        reply_to_id = data.get("reply_to_id") or getattr(query.message, "reply_to_message_id", None)
 
         bot_username = getattr(getattr(client, "me", None), "username", None) or config.file_bot_username
         keyboard = build_title_selection_keyboard(
@@ -579,12 +634,25 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
         chat_id = query.message.chat.id
 
         try:
+            await query.answer()
+        except RPCError:
+            pass
+
+        try:
             if query.message.photo:
                 try:
                     await query.message.delete()
                 except RPCError:
                     pass
-                sent = await client.send_message(chat_id, text=text, reply_markup=keyboard)
+                try:
+                    sent = await client.send_message(
+                        chat_id,
+                        text=text,
+                        reply_markup=keyboard,
+                        reply_to_message_id=reply_to_id,
+                    )
+                except RPCError:
+                    sent = await client.send_message(chat_id, text=text, reply_markup=keyboard)
                 if config.auto_delete_seconds > 0:
                     asyncio.create_task(
                         _auto_delete_message(client, sent.chat.id, sent.id, config.auto_delete_seconds)
@@ -599,18 +667,16 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
     # -------------------------------------------------------------
     @app.on_callback_query(filters.regex(r"^page_f:"))
     async def handle_file_pagination(client: Client, query: CallbackQuery) -> None:
-        try:
-            await query.answer()
-        except RPCError:
-            pass
+        parts = query.data.split(":")
+        page = int(parts[1])
+        query_key = parts[2]
+
+        if not await _check_group_requester(query, query_key):
+            return
 
         user = query.from_user
         if user:
             await db.save_user(user.id, user.username, user.first_name)
-
-        parts = query.data.split(":")
-        page = int(parts[1])
-        query_key = parts[2]
 
         data = AUTOFILTER_RESULTS.get(query_key)
         if not data:

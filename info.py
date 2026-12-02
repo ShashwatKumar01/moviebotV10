@@ -108,7 +108,7 @@ SUPPORT_CHAT = environ.get('SUPPORT_CHAT', 'LazyDeveloper')
 P_TTI_SHOW_OFF = is_enabled((environ.get('P_TTI_SHOW_OFF', "False")), False)
 IMDB = is_enabled((environ.get('IMDB', "True")), True)
 SINGLE_BUTTON = is_enabled((environ.get('SINGLE_BUTTON', "False")), False)
-CUSTOM_FILE_CAPTION = environ.get("CUSTOM_FILE_CAPTION", "🎦 <b>File Name: </b> ➥ <i>{file_caption}</i>\n⚙️ <b>Size: </b><i>{file_size}</i>\n\n<b>Forward this File to other Chats and Download Full\n\nUSE VLC/MX Player to view thie File 🔥</b>")
+CUSTOM_FILE_CAPTION = environ.get("CUSTOM_FILE_CAPTION", "@Imoviesmagic\n\n🎦 <b>File Name: </b> ➥ <i>{file_caption}</i>\n⚙️ <b>Size: </b><i>{file_size}</i>\n\n<b>Forward this File to other Chats and Download Full\n\nUSE VLC/MX Player to view thie File 🔥</b>")
 BATCH_FILE_CAPTION = environ.get("BATCH_FILE_CAPTION", CUSTOM_FILE_CAPTION)
 IMDB_TEMPLATE = environ.get("IMDB_TEMPLATE", "<b>Your Query: {query}</b>\n\n🏷 Title: <a href={url}>{title}</a>\n🎭 Genres: {genres}\n📆 Year: <a href={url}/releaseinfo>{year}</a>\n🌟 Rating: <a href={url}/ratings>{rating}</a> / 10 \n\n💛 Please Share Us 💛\n\n⚠️Click on the button 👇 below to get your query privately")
 TMDB_API_KEY = environ.get("TMDB_API_KEY", "")  # v3 API key from themoviedb.org, movie/TV metadata source
@@ -144,7 +144,6 @@ MY_USERS = (my_users) if my_users else [] #input the id of that users who can sh
 
 # Online Stream and Download
 PORT = int(environ.get('PORT', 8080))
-NO_PORT = bool(environ.get('NO_PORT', False))
 APP_NAME = None
 if 'DYNO' in environ:
     ON_HEROKU = True
@@ -153,25 +152,20 @@ else:
     ON_HEROKU = False
 BIND_ADRESS = str(getenv('WEB_SERVER_BIND_ADDRESS', '0.0.0.0'))
 FQDN = str(getenv('FQDN', BIND_ADRESS)) if not ON_HEROKU or getenv('FQDN') else APP_NAME+'.herokuapp.com'
-URL = "https://{}/".format(FQDN) if ON_HEROKU or NO_PORT else \
-    "http://{}:{}/".format(FQDN, PORT)
+_is_hosted_domain = any(d in FQDN.lower() for d in ('.koyeb.app', '.herokuapp.com', '.onrender.com'))
+NO_PORT = is_enabled(environ.get('NO_PORT', 'True' if (ON_HEROKU or _is_hosted_domain) else 'False'), False)
+HAS_SSL = is_enabled(environ.get('HAS_SSL', 'True' if (ON_HEROKU or _is_hosted_domain) else 'False'), False)
 SLEEP_THRESHOLD = int(environ.get('SLEEP_THRESHOLD', '60'))
 WORKERS = int(environ.get('WORKERS', '4'))
 SESSION_NAME = str(environ.get('SESSION_NAME', 'LazyBot'))
 MULTI_CLIENT = False
 name = str(environ.get('name', 'LazyPrincess'))
 PING_INTERVAL = int(environ.get("PING_INTERVAL", "1200"))  # 20 minutes
-if 'DYNO' in environ:
-    ON_HEROKU = True
-    APP_NAME = str(getenv('APP_NAME'))
-
+_scheme = "https" if HAS_SSL else "http"
+if ON_HEROKU or NO_PORT or _is_hosted_domain:
+    URL = f"{_scheme}://{FQDN}/"
 else:
-    ON_HEROKU = False
-HAS_SSL=bool(getenv('HAS_SSL',False))
-if HAS_SSL:
-    URL = "https://{}/".format(FQDN)
-else:
-    URL = "http://{}/".format(FQDN)
+    URL = f"{_scheme}://{FQDN}:{PORT}/"
 BANNED_CHANNELS = list(set(int(x) for x in str(getenv("BANNED_CHANNELS", "-1001987654567")).split())) 
 OWNER_USERNAME = "imoviesmagic"
 

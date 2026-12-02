@@ -513,6 +513,103 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertEqual(grouped[0]["title"], "Inception")
         self.assertEqual(grouped[0]["file_count"], 2)
 
+    def test_format_file_caption_prefix_and_sanitization(self):
+        import utils
+        from utils import format_file_caption
+
+        # Custom template without @Imoviesmagic should get @Imoviesmagic prepended
+        cap1 = format_file_caption(
+            "Movie.mkv",
+            "1.20 GB",
+            "Uploaded by @OtherChannel\nsent via @SpamBot\nMovie 2026",
+            template="🎦 <b>File:</b> {file_caption}\n⚙️ {file_size}",
+        )
+        self.assertTrue(cap1.startswith("@Imoviesmagic\n\n"))
+        self.assertIn(f"@{utils.MAIN_CHANNEL_USRNM}", cap1)
+        self.assertNotIn("@OtherChannel", cap1)
+        self.assertNotIn("sent via", cap1)
+
+        # Template already starting with @Imoviesmagic should not duplicate it
+        cap2 = format_file_caption(
+            "Movie.mkv",
+            "1.20 GB",
+            None,
+            template="@Imoviesmagic\n\n{file_caption} ({file_size})",
+        )
+        self.assertTrue(cap2.startswith("@Imoviesmagic\n\n"))
+        self.assertEqual(cap2.lower().count("@imoviesmagic"), 1)
+        self.assertIn("Movie.mkv", cap2)
+
+    def test_stream_range_chunk_calculation(self):
+        from util.range_utils import calculate_range_chunks
+
+        chunk = 1024 * 1024
+        # Single-byte range at 0-0 (must produce part_count=1, req_length=1)
+        f, u, off, cut1, cut2, req_len, parts, has_r = calculate_range_chunks(10_000_000, slice(0, 1), chunk)
+        self.assertEqual((f, u, off, cut1, cut2, req_len, parts, has_r), (0, 0, 0, 0, 1, 1, 1, True))
+
+        # Exact boundary range 1048576-1048576
+        f, u, off, cut1, cut2, req_len, parts, has_r = calculate_range_chunks(10_000_000, slice(chunk, chunk + 1), chunk)
+        self.assertEqual((f, u, off, cut1, cut2, req_len, parts, has_r), (chunk, chunk, chunk, 0, 1, 1, 1, True))
+
+        # Full file without Range header
+        f, u, off, cut1, cut2, req_len, parts, has_r = calculate_range_chunks(2_500_000, slice(None, None), chunk)
+        self.assertEqual((f, u, off, req_len, parts, has_r), (0, 2_499_999, 0, 2_500_000, 3, False))
+
+    def test_group_requester_restriction(self):
+        from unittest.mock import AsyncMock
+        from autofilter_bot.bot.autofilter import AUTOFILTER_RESULTS, _check_group_requester
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        AUTOFILTER_RESULTS["grp_1"] = {"user_id": 111}
+
+        # Non-owner clicking in group -> blocked with popup
+        q_other = MagicMock()
+        q_other.from_user = MagicMock(id=222)
+        q_other.message = MagicMock()
+        q_other.message.chat = MagicMock(type=mock_enums.ChatType.GROUP)
+        q_other.answer = AsyncMock()
+        allowed_other = run_sync(_check_group_requester(q_other, "grp_1"))
+        self.assertFalse(allowed_other)
+        q_other.answer.assert_awaited_once_with("This is not your request. Send your own.", show_alert=True)
+
+        # Owner clicking in group -> allowed
+        q_owner = MagicMock()
+        q_owner.from_user = MagicMock(id=111)
+        q_owner.message = MagicMock()
+        q_owner.message.chat = MagicMock(type=mock_enums.ChatType.SUPERGROUP)
+        q_owner.answer = AsyncMock()
+        allowed_owner = run_sync(_check_group_requester(q_owner, "grp_1"))
+        self.assertTrue(allowed_owner)
+        q_owner.answer.assert_not_awaited()
+
+        # Recovered via reply_to_message after cache clear
+        AUTOFILTER_RESULTS.pop("grp_1", None)
+        q_reply = MagicMock()
+        q_reply.from_user = MagicMock(id=333)
+        q_reply.message = MagicMock()
+        q_reply.message.chat = MagicMock(type=mock_enums.ChatType.GROUP)
+        q_reply.message.reply_to_message = MagicMock(from_user=MagicMock(id=111))
+        q_reply.answer = AsyncMock()
+        self.assertFalse(run_sync(_check_group_requester(q_reply, "grp_1")))
+        q_reply.answer.assert_awaited_once()
+
+        # Private chat -> always allowed
+        q_pm = MagicMock()
+        q_pm.from_user = MagicMock(id=333)
+        q_pm.message = MagicMock()
+        q_pm.message.chat = MagicMock(type=mock_enums.ChatType.PRIVATE)
+        q_pm.answer = AsyncMock()
+        self.assertTrue(run_sync(_check_group_requester(q_pm, "grp_1")))
+
+
 
 
 if __name__ == "__main__":

@@ -8,32 +8,63 @@
 # for any error please contact me -> telegram@LazyDeveloperr or insta @LazyDeveloperr 
 
 
-import re
-import math
+import asyncio
 import logging
+import mimetypes
+import re
 import secrets
 import time
-import mimetypes
+import urllib.parse
 from aiohttp import web
 from aiohttp.http_exceptions import BadStatusLine
 from lazybot import multi_clients, work_loads, LazyPrincessBot
 from server.exceptions import FIleNotFound, InvalidHash
 from zzint import StartTime, __version__
 from util.custom_dl import ByteStreamer
+from util.range_utils import calculate_range_chunks
 from util.time_format import get_readable_time
 from util.render_template import render_page
 from info import *
 
 
 routes = web.RouteTableDef()
+class_cache = {}
+
+
+def _extract_id_and_hash(request: web.Request) -> tuple[int, str, bool]:
+    """Parse (message_id, secure_hash, is_named_download) from path + query string.
+    Raises FIleNotFound if the path does not match a valid file route.
+    """
+    path = request.match_info.get("path", "")
+    match = re.search(r"^([a-zA-Z0-9_-]{6})(\d+)$", path)
+    if match:
+        return int(match.group(2)), match.group(1), False
+
+    id_match = re.search(r"^(\d+)(?:/(.+))?$", path)
+    if not id_match:
+        raise FIleNotFound
+    msg_id = int(id_match.group(1))
+    secure_hash = (request.rel_url.query.get("hash") or "").strip()
+    is_named_download = bool(id_match.group(2))
+    return msg_id, secure_hash, is_named_download
+
+
+def _safe_content_disposition(disposition: str, file_name: str) -> str:
+    """Build an ASCII-safe + RFC 5987 UTF-8 Content-Disposition header value."""
+    clean_name = re.sub(r'[\r\n"]+', "_", file_name or "file")
+    ascii_name = clean_name.encode("ascii", "ignore").decode("ascii").strip() or "file"
+    utf8_name = urllib.parse.quote(clean_name, safe="")
+    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
+
 
 @routes.get("/", allow_head=True)
 async def root_route_handler(request):
+    bot_uname = str(getattr(LazyPrincessBot, "username", "") or "").lstrip("@")
     return web.json_response(
         {
             "server_status": "running",
             "uptime": get_readable_time(time.time() - StartTime),
-            "telegram_bot": "@" + LazyPrincessBot.username,
+            "telegram_bot": f"@{bot_uname}" if bot_uname else "",
             "connected_bots": len(multi_clients),
             "loads": dict(
                 ("bot" + str(c + 1), l)
@@ -45,109 +76,94 @@ async def root_route_handler(request):
         }
     )
 
-@routes.get(r"/watch/{path:\S+}", allow_head=True)
-async def stream_handler(request: web.Request):
+
+@routes.get(r"/watch/{path:.+}", allow_head=True)
+async def watch_handler(request: web.Request):
     try:
-        path = request.match_info["path"]
-        match = re.search(r"^([a-zA-Z0-9_-]{6})(\d+)$", path)
-        if match:
-            secure_hash = match.group(1)
-            id = int(match.group(2))
-        else:
-            id = int(re.search(r"(\d+)(?:\/\S+)?", path).group(1))
-            secure_hash = request.rel_url.query.get("hash")
-        return web.Response(text=await render_page(id, secure_hash), content_type='text/html')
+        id, secure_hash, _ = _extract_id_and_hash(request)
+        if not secure_hash:
+            raise InvalidHash
+        return web.Response(
+            text=await render_page(id, secure_hash, request=request),
+            content_type="text/html",
+        )
     except InvalidHash as e:
         raise web.HTTPForbidden(text=e.message)
     except FIleNotFound as e:
         raise web.HTTPNotFound(text=e.message)
     except (AttributeError, BadStatusLine, ConnectionResetError):
-        pass
+        raise web.HTTPNotFound(text="Not Found")
     except Exception as e:
-        logging.critical(e.with_traceback(None))
+        logging.critical("watch_handler error: %s", e, exc_info=True)
         raise web.HTTPInternalServerError(text=str(e))
 
-@routes.get(r"/{path:\S+}", allow_head=True)
+
+@routes.get(r"/{path:.+}", allow_head=True)
 async def stream_handler(request: web.Request):
     try:
-        path = request.match_info["path"]
-        match = re.search(r"^([a-zA-Z0-9_-]{6})(\d+)$", path)
-        if match:
-            secure_hash = match.group(1)
-            id = int(match.group(2))
-        else:
-            id = int(re.search(r"(\d+)(?:\/\S+)?", path).group(1))
-            secure_hash = request.rel_url.query.get("hash")
-        return await media_streamer(request, id, secure_hash)
+        id, secure_hash, is_named_download = _extract_id_and_hash(request)
+        if not secure_hash:
+            raise InvalidHash
+        return await media_streamer(request, id, secure_hash, is_named_download=is_named_download)
     except InvalidHash as e:
         raise web.HTTPForbidden(text=e.message)
     except FIleNotFound as e:
         raise web.HTTPNotFound(text=e.message)
-    except (AttributeError, BadStatusLine, ConnectionResetError):
-        pass
+    except (BadStatusLine, ConnectionResetError):
+        return web.Response(status=499)
     except Exception as e:
-        logging.critical(e.with_traceback(None))
+        logging.critical("stream_handler error: %s", e, exc_info=True)
         raise web.HTTPInternalServerError(text=str(e))
 
-class_cache = {}
 
-async def media_streamer(request: web.Request, id: int, secure_hash: str):
-    range_header = request.headers.get("Range", 0)
-    
+async def media_streamer(
+    request: web.Request,
+    id: int,
+    secure_hash: str,
+    is_named_download: bool = False,
+):
+    if not work_loads or not multi_clients:
+        return web.Response(status=503, text="Stream clients are initializing, please retry.")
+
     index = min(work_loads, key=work_loads.get)
     faster_client = multi_clients[index]
-    
+
     if MULTI_CLIENT:
         logging.info(f"Client {index} is now serving {request.remote}")
 
-    if faster_client in class_cache:
-        tg_connect = class_cache[faster_client]
-        logging.debug(f"Using cached ByteStreamer object for client {index}")
-    else:
-        logging.debug(f"Creating new ByteStreamer object for client {index}")
+    tg_connect = class_cache.get(faster_client)
+    if tg_connect is None:
         tg_connect = ByteStreamer(faster_client)
         class_cache[faster_client] = tg_connect
-    logging.debug("before calling get_file_properties")
+
     file_id = await tg_connect.get_file_properties(id)
-    logging.debug("after calling get_file_properties")
-    
-    if file_id.unique_id[:6] != secure_hash:
+    if not file_id or file_id.unique_id[:6] != secure_hash:
         logging.debug(f"Invalid hash for message with ID {id}")
         raise InvalidHash
-    
-    file_size = file_id.file_size
 
-    if range_header:
-        from_bytes, until_bytes = range_header.replace("bytes=", "").split("-")
-        from_bytes = int(from_bytes)
-        until_bytes = int(until_bytes) if until_bytes else file_size - 1
-    else:
-        from_bytes = request.http_range.start or 0
-        until_bytes = (request.http_range.stop or file_size) - 1
+    file_size = int(getattr(file_id, "file_size", 0) or 0)
+    chunk_size = 1024 * 1024
 
-    if (until_bytes > file_size) or (from_bytes < 0) or (until_bytes < from_bytes):
+    (
+        from_bytes,
+        until_bytes,
+        offset,
+        first_part_cut,
+        last_part_cut,
+        req_length,
+        part_count,
+        has_range,
+    ) = calculate_range_chunks(file_size, request.http_range, chunk_size=chunk_size)
+
+    if file_size > 0 and (from_bytes < 0 or from_bytes >= file_size or until_bytes < from_bytes):
         return web.Response(
             status=416,
             body="416: Range not satisfiable",
             headers={"Content-Range": f"bytes */{file_size}"},
         )
 
-    chunk_size = 1024 * 1024
-    until_bytes = min(until_bytes, file_size - 1)
-
-    offset = from_bytes - (from_bytes % chunk_size)
-    first_part_cut = from_bytes - offset
-    last_part_cut = until_bytes % chunk_size + 1
-
-    req_length = until_bytes - from_bytes + 1
-    part_count = math.ceil(until_bytes / chunk_size) - math.floor(offset / chunk_size)
-    body = tg_connect.yield_file(
-        file_id, index, offset, first_part_cut, last_part_cut, part_count, chunk_size
-    )
-
-    mime_type = file_id.mime_type
-    file_name = file_id.file_name
-    disposition = "attachment"
+    mime_type = getattr(file_id, "mime_type", None) or ""
+    file_name = getattr(file_id, "file_name", None) or ""
 
     if mime_type:
         if not file_name:
@@ -157,19 +173,66 @@ async def media_streamer(request: web.Request, id: int, secure_hash: str):
                 file_name = f"{secrets.token_hex(2)}.unknown"
     else:
         if file_name:
-            mime_type = mimetypes.guess_type(file_id.file_name)
+            guessed = mimetypes.guess_type(file_name)[0]
+            mime_type = guessed or "application/octet-stream"
         else:
             mime_type = "application/octet-stream"
             file_name = f"{secrets.token_hex(2)}.unknown"
 
-    return web.Response(
-        status=206 if range_header else 200,
-        body=body,
-        headers={
-            "Content-Type": f"{mime_type}",
-            "Content-Range": f"bytes {from_bytes}-{until_bytes}/{file_size}",
-            "Content-Length": str(req_length),
-            "Content-Disposition": f'{disposition}; filename="{file_name}"',
-            "Accept-Ranges": "bytes",
-        },
+    # Use inline disposition for direct player stream URLs (/{hash}{id}) and attachment for download URLs
+    disposition = "attachment" if is_named_download else "inline"
+    status = 206 if has_range else 200
+    headers = {
+        "Content-Type": str(mime_type),
+        "Content-Length": str(req_length),
+        "Content-Disposition": _safe_content_disposition(disposition, file_name),
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-store",
+    }
+    if has_range and file_size > 0:
+        headers["Content-Range"] = f"bytes {from_bytes}-{until_bytes}/{file_size}"
+
+    if request.method == "HEAD" or req_length == 0:
+        return web.Response(status=status, headers=headers)
+
+    body_gen = tg_connect.yield_file(
+        file_id,
+        index,
+        offset,
+        first_part_cut,
+        last_part_cut,
+        part_count,
+        chunk_size,
+        msg_id=id,
     )
+
+    try:
+        try:
+            first_chunk = await body_gen.__anext__()
+        except StopAsyncIteration:
+            first_chunk = b""
+        except Exception as exc:
+            logging.error("Failed to fetch initial stream chunk for msg %s: %s", id, exc, exc_info=True)
+            return web.Response(status=503, text="Unable to stream file from Telegram right now. Please retry.")
+
+        if not first_chunk:
+            return web.Response(status=503, text="Empty stream chunk received from Telegram. Please retry.")
+
+        resp = web.StreamResponse(status=status, headers=headers)
+        await resp.prepare(request)
+        await resp.write(first_chunk)
+
+        async for chunk in body_gen:
+            if chunk:
+                await resp.write(chunk)
+
+        await resp.write_eof()
+        return resp
+    except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
+        return web.Response(status=499)
+    finally:
+        try:
+            await body_gen.aclose()
+        except Exception:
+            pass

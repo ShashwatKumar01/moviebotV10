@@ -519,6 +519,35 @@ def sanitize_caption(caption):
         return USERNAME_PATTERN.sub(replacement, cleaned)
     return cleaned
 
+
+_PREFIX_HANDLE_RE = re.compile(r"^(?:<[^>]+>\s*)*@imoviesmagic\b", re.IGNORECASE)
+
+
+def format_file_caption(file_name, file_size, raw_caption=None, template=None):
+    """Build file caption with sanitized mentions and guaranteed @Imoviesmagic start prefix."""
+    clean_name = "" if file_name is None else str(file_name)
+    clean_size = "" if file_size is None else str(file_size)
+    cleaned_raw = sanitize_caption(raw_caption) if raw_caption else ""
+    effective_raw = cleaned_raw or clean_name
+
+    tpl = CUSTOM_FILE_CAPTION if template is None else template
+    formatted = None
+    if tpl:
+        try:
+            formatted = tpl.format(
+                file_name=clean_name,
+                file_size=clean_size,
+                file_caption=effective_raw,
+            )
+        except Exception as exc:
+            logger.exception(exc)
+            formatted = None
+
+    result = (formatted if formatted is not None else effective_raw) or clean_name
+    if not _PREFIX_HANDLE_RE.match(result.strip()):
+        result = f"@Imoviesmagic\n\n{result}" if result else "@Imoviesmagic"
+    return result
+
 async def get_settings(group_id):
     settings = temp.SETTINGS.get(group_id)
     if not settings:
