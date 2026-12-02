@@ -445,6 +445,67 @@
         .icon-splayer { background: rgba(236, 72, 153, 0.15); color: #ec4899; }
         .icon-cast { background: rgba(99, 102, 241, 0.15); color: #6366f1; }
         .icon-nplayer { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+        .icon-outplayer { background: rgba(14, 165, 233, 0.15); color: #0ea5e9; }
+        .icon-infuse { background: rgba(244, 63, 94, 0.15); color: #f43f5e; }
+
+        /* iOS / Unsupported Browser Container Alert */
+        .ios-compat-banner {
+            display: none;
+            background: linear-gradient(135deg, rgba(249, 115, 22, 0.14) 0%, rgba(59, 130, 246, 0.12) 100%);
+            border: 1px solid rgba(249, 115, 22, 0.4);
+            border-radius: 14px;
+            padding: 1rem 1.15rem;
+            margin-bottom: 1.25rem;
+        }
+        .ios-compat-banner.visible {
+            display: block;
+        }
+        .ios-compat-title {
+            font-size: 0.95rem;
+            font-weight: 700;
+            color: #fed7aa;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 0.45rem;
+        }
+        .ios-compat-desc {
+            font-size: 0.84rem;
+            color: #e2e8f0;
+            line-height: 1.45;
+            margin-bottom: 0.85rem;
+        }
+        .ios-compat-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.6rem;
+        }
+        .ios-compat-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.55rem 0.9rem;
+            border-radius: 10px;
+            font-size: 0.82rem;
+            font-weight: 700;
+            border: none;
+            cursor: pointer;
+            color: #ffffff;
+            background: var(--primary-gradient);
+            transition: transform 0.15s ease;
+        }
+        .ios-compat-btn.vlc {
+            background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+        }
+        .ios-compat-btn.outplayer {
+            background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
+        }
+        .ios-compat-btn.infuse {
+            background: linear-gradient(135deg, #f43f5e 0%, #db2777 100%);
+        }
+        .ios-compat-btn.dl {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        }
 
         /* Notice banner */
         .notice-banner {
@@ -594,10 +655,35 @@
     <main class="main-container">
         <!-- Player Box -->
         <div class="player-wrapper">
-            <tag id="player" class="player" playsinline controls preload="metadata">
+            <tag id="player" class="player" playsinline webkit-playsinline x-webkit-airplay="allow" controls preload="metadata">
                 <source src="{{SRC}}" {{TYPE_ATTR}}>
                 Your browser does not support media playback.
             </tag>
+        </div>
+
+        <!-- iOS / Unsupported Browser Compatibility Prompt -->
+        <div id="iosCompatBanner" class="ios-compat-banner">
+            <div class="ios-compat-title">
+                <i class="fa-brands fa-apple"></i>
+                <span id="compatTitle">iPhone / iOS Safari Notice</span>
+            </div>
+            <p class="ios-compat-desc" id="compatDesc">
+                iOS Safari does not support <strong>.mkv</strong> video playback natively in the browser. Tap a player below to stream smoothly on iPhone/iPad:
+            </p>
+            <div class="ios-compat-actions">
+                <button class="ios-compat-btn vlc" onclick="openVLC()">
+                    <i class="fa-solid fa-cone"></i> Open in VLC
+                </button>
+                <button class="ios-compat-btn outplayer" onclick="openOutplayer()">
+                    <i class="fa-solid fa-play"></i> Open in Outplayer
+                </button>
+                <button class="ios-compat-btn infuse" onclick="openInfuse()">
+                    <i class="fa-solid fa-film"></i> Open in Infuse
+                </button>
+                <button class="ios-compat-btn dl" onclick="downloadFile()">
+                    <i class="fa-solid fa-download"></i> Download File
+                </button>
+            </div>
         </div>
 
         <!-- Media Details Card -->
@@ -726,6 +812,24 @@
                     <div class="player-name">nPlayer</div>
                     <div class="player-tag">iOS / Android</div>
                 </div>
+
+                <!-- Outplayer -->
+                <div class="player-card" onclick="openOutplayer()">
+                    <div class="player-icon icon-outplayer">
+                        <i class="fa-solid fa-mobile-button"></i>
+                    </div>
+                    <div class="player-name">Outplayer</div>
+                    <div class="player-tag">iPhone / iPad</div>
+                </div>
+
+                <!-- Infuse -->
+                <div class="player-card" onclick="openInfuse()">
+                    <div class="player-icon icon-infuse">
+                        <i class="fa-solid fa-clapperboard"></i>
+                    </div>
+                    <div class="player-name">Infuse</div>
+                    <div class="player-tag">iOS / macOS</div>
+                </div>
             </div>
         </section>
 
@@ -790,6 +894,17 @@
         // Resolve raw streaming link
         const currentUrl = window.location.href;
         const rawStreamUrl = currentUrl.replace("/watch/", "/");
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const fileNameLower = (document.getElementById('fileTitleDisplay')?.textContent || '').toLowerCase();
+
+        function showCompatBanner(customTitle, customDesc) {
+            const banner = document.getElementById('iosCompatBanner');
+            if (!banner) return;
+            if (customTitle) document.getElementById('compatTitle').textContent = customTitle;
+            if (customDesc) document.getElementById('compatDesc').innerHTML = customDesc;
+            banner.classList.add('visible');
+        }
 
         // Initialize Plyr Player with full controls & custom speed options
         document.addEventListener('DOMContentLoaded', () => {
@@ -812,13 +927,32 @@
                 'fullscreen'
             ];
 
+            if (isIOS && (fileNameLower.endsWith('.mkv') || fileNameLower.endsWith('.avi'))) {
+                showCompatBanner(
+                    'iOS Safari does not support .mkv natively',
+                    'Apple Safari cannot play <strong>.mkv</strong> containers directly. Tap <strong>Open in VLC</strong>, <strong>Outplayer</strong>, or <strong>Infuse</strong> below to play instantly with full audio &amp; subtitles.'
+                );
+            }
+
+            const mediaEl = document.getElementById('player');
+            if (mediaEl) {
+                mediaEl.addEventListener('error', () => {
+                    showCompatBanner(
+                        isIOS ? 'Cannot play this format in iOS Safari' : 'Browser cannot play this video codec',
+                        'This file uses a container/codec (like <strong>MKV / HEVC / AC3</strong>) not supported by your browser. Tap <strong>Open in VLC</strong> (or <strong>Outplayer</strong> / <strong>MX Player</strong>) below, or download the file.'
+                    );
+                }, true);
+            }
+
             try {
                 const player = new Plyr('#player', {
                     controls: controls,
                     seekTime: 10,
                     speed: { selected: 1, options: [0.5, 0.75, 1, 1.25, 1.5, 2] },
                     keyboard: { focused: true, global: true },
-                    tooltips: { controls: true, seek: true }
+                    tooltips: { controls: true, seek: true },
+                    fullscreen: { enabled: true, fallback: true, iosNative: true },
+                    urls: { download: rawStreamUrl }
                 });
             } catch (e) {
                 console.warn('Plyr initialization fallback to native video controls:', e);
@@ -869,7 +1003,11 @@
 
         // External Player Dispatchers
         function openVLC() {
-            window.location.href = `vlc://${rawStreamUrl}`;
+            if (isIOS) {
+                window.location.href = `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(rawStreamUrl)}`;
+            } else {
+                window.location.href = `vlc://${rawStreamUrl}`;
+            }
         }
 
         function openMX() {
@@ -881,7 +1019,11 @@
         }
 
         function openKM() {
-            window.location.href = `intent:${rawStreamUrl}#Intent;package=com.kmplayer;type=video/*;end`;
+            if (isIOS) {
+                window.location.href = `kmplayer://${rawStreamUrl}`;
+            } else {
+                window.location.href = `intent:${rawStreamUrl}#Intent;package=com.kmplayer;type=video/*;end`;
+            }
         }
 
         function openPlayIt() {
@@ -898,6 +1040,14 @@
 
         function openNPlayer() {
             window.location.href = `nplayer-${rawStreamUrl}`;
+        }
+
+        function openOutplayer() {
+            window.location.href = `outplayer://${rawStreamUrl}`;
+        }
+
+        function openInfuse() {
+            window.location.href = `infuse://x-callback-url/play?url=${encodeURIComponent(rawStreamUrl)}`;
         }
     </script>
 </body>

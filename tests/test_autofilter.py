@@ -541,7 +541,12 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertIn("Movie.mkv", cap2)
 
     def test_stream_range_chunk_calculation(self):
-        from util.range_utils import calculate_range_chunks
+        from util.range_utils import calculate_range_chunks, select_chunk_size
+
+        self.assertEqual(select_chunk_size(2), 4096)
+        self.assertEqual(select_chunk_size(65536), 65536)
+        self.assertEqual(select_chunk_size(200000), 262144)
+        self.assertEqual(select_chunk_size(5_000_000), 1024 * 1024)
 
         chunk = 1024 * 1024
         # Single-byte range at 0-0 (must produce part_count=1, req_length=1)

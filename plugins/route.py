@@ -21,7 +21,7 @@ from lazybot import multi_clients, work_loads, LazyPrincessBot
 from server.exceptions import FIleNotFound, InvalidHash
 from zzint import StartTime, __version__
 from util.custom_dl import ByteStreamer
-from util.range_utils import calculate_range_chunks
+from util.range_utils import calculate_range_chunks, select_chunk_size
 from util.time_format import get_readable_time
 from util.render_template import render_page
 from info import *
@@ -142,7 +142,6 @@ async def media_streamer(
         raise InvalidHash
 
     file_size = int(getattr(file_id, "file_size", 0) or 0)
-    chunk_size = 1024 * 1024
 
     (
         from_bytes,
@@ -153,7 +152,20 @@ async def media_streamer(
         req_length,
         part_count,
         has_range,
-    ) = calculate_range_chunks(file_size, request.http_range, chunk_size=chunk_size)
+    ) = calculate_range_chunks(file_size, request.http_range, chunk_size=1024 * 1024)
+
+    chunk_size = select_chunk_size(req_length)
+    if chunk_size != 1024 * 1024:
+        (
+            from_bytes,
+            until_bytes,
+            offset,
+            first_part_cut,
+            last_part_cut,
+            req_length,
+            part_count,
+            has_range,
+        ) = calculate_range_chunks(file_size, request.http_range, chunk_size=chunk_size)
 
     if file_size > 0 and (from_bytes < 0 or from_bytes >= file_size or until_bytes < from_bytes):
         return web.Response(

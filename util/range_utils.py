@@ -3,6 +3,21 @@
 from __future__ import annotations
 
 
+def select_chunk_size(req_length: int) -> int:
+    """Pick a Telegram-aligned chunk size (divisor of 1 MB, multiple of 4 KB)
+    so tiny browser/iOS Safari Range probes don't download a full 1 MB chunk.
+    """
+    if req_length <= 0:
+        return 1024 * 1024
+    if req_length <= 4096:
+        return 4096
+    if req_length <= 65536:
+        return 65536
+    if req_length <= 262144:
+        return 262144
+    return 1024 * 1024
+
+
 def calculate_range_chunks(
     file_size: int,
     http_range: slice,
