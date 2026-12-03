@@ -92,22 +92,16 @@ def filter_autofilter_files(
     return res
 
 
+_PREFIX_TAG_RE = re.compile(r"^(?:\[?@[A-Za-z0-9_]+\]?\s*)+")
+
+
 def extract_button_label(file_name: str, file_size: int | None, item_num: int | None = None) -> str:
-    """Create a clean label like '1. 720P (1.1 GB)' or '720P EP 01 (450 MB)'."""
-    quality = extract_quality_label(file_name) or ""
-
-    ep_match = re.search(r"\b(?:E|Episode)[\.\-_ ]*(\d{1,2})\b", file_name, re.IGNORECASE)
-    ep = f"EP {int(ep_match.group(1)):02d}" if ep_match else ""
-
+    """Create a descriptive button label like '[2.2 GB] Panchayat (2026) S05 720p HEVC...'."""
     size_str = format_bytes(file_size)
-    num_prefix = f"{item_num}. " if item_num is not None else ""
-
-    parts = [p for p in (quality, ep) if p]
-    if parts:
-        prefix = " ".join(parts)
-        return f"📁 {num_prefix}{prefix} ({size_str})"
-    short = file_name[:22].strip()
-    return f"📁 {num_prefix}{short} ({size_str})"
+    clean_name = _PREFIX_TAG_RE.sub("", (file_name or "File").strip()).strip() or (file_name or "File").strip()
+    if len(clean_name) > 48:
+        clean_name = clean_name[:47].rstrip() + "…"
+    return f"[{size_str}] {clean_name}"
 
 
 # ==========================================
@@ -209,51 +203,36 @@ def build_autofilter_keyboard(
 
     buttons: list[list[InlineKeyboardButton]] = []
 
-    # File buttons (1 or 2 per row depending on length)
-    clean_file_bot = (file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
-    row: list[InlineKeyboardButton] = []
-    for idx, f in enumerate(current_files):
-        file_id = f.get("_id") or f.get("file_id")
-        file_name = f.get("file_name", "File")
-        file_size = f.get("file_size")
-
-        item_num = (start_idx + idx + 1) if show_numbers else None
-        label = extract_button_label(file_name, file_size, item_num=item_num)
-        clean_fid = str(file_id).strip()
-        file_url = f"https://t.me/{clean_file_bot}?start=file_{clean_fid}"
-        btn = InlineKeyboardButton(label, url=file_url)
-
-        if len(label) > 22:
-            if row:
-                buttons.append(row)
-                row = []
-            buttons.append([btn])
-        else:
-            row.append(btn)
-            if len(row) == 2:
-                buttons.append(row)
-                row = []
-    if row:
-        buttons.append(row)
-
-    # Fast in-memory Season & Quality selector row
+    # Top Row: Fast in-memory Season & Quality selector buttons
     if query_key:
         pool = all_files if all_files is not None else files
         avail_seasons = collect_available_seasons(pool)
         avail_quals = collect_available_qualities(pool)
         filter_row: list[InlineKeyboardButton] = []
         if avail_seasons:
-            s_label = f"📺 S{season_filter:02d} ✓" if season_filter is not None else "📺 Season"
+            s_label = f"📺 S{season_filter:02d} ✓" if season_filter is not None else "📺 Select Season"
             filter_row.append(InlineKeyboardButton(s_label, callback_data=f"af_pick_s:{query_key}"))
         if avail_quals:
-            q_label = f"🎚️ {quality_filter} ✓" if quality_filter else "🎚️ Quality"
+            q_label = f"🎚️ {quality_filter} ✓" if quality_filter else "🎚️ Select Quality"
             filter_row.append(InlineKeyboardButton(q_label, callback_data=f"af_pick_q:{query_key}"))
         if season_filter is not None or quality_filter:
             filter_row.append(InlineKeyboardButton("🔄 Reset", callback_data=f"af_rst:{query_key}"))
         if filter_row:
             buttons.append(filter_row)
 
-    # File pagination row
+    # Middle Rows: Full-width filename + size buttons (1 per row)
+    clean_file_bot = (file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
+    for idx, f in enumerate(current_files):
+        file_id = f.get("_id") or f.get("file_id")
+        file_name = f.get("file_name", "File")
+        file_size = f.get("file_size")
+
+        label = extract_button_label(file_name, file_size)
+        clean_fid = str(file_id).strip()
+        file_url = f"https://t.me/{clean_file_bot}?start=file_{clean_fid}"
+        buttons.append([InlineKeyboardButton(label, url=file_url)])
+
+    # Bottom Pagination Row (below file buttons)
     if total_pages > 1:
         nav_row: list[InlineKeyboardButton] = []
         if page > 1:

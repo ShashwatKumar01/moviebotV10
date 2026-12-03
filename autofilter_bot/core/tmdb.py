@@ -325,7 +325,7 @@ def format_autofilter_caption(
     active_quality: str | None = None,
 ) -> str:
     """Rich card sent in Group/PM when user searches a movie/series.
-    Includes Release Date above Duration, optional numbered file list on the page,
+    Includes Release Date above Duration, active filter indicator,
     and for Admins includes Plot and Cast details.
     """
     title_str = meta.title.strip()
@@ -351,10 +351,9 @@ def format_autofilter_caption(
     # Extended details for Admin requests
     if is_admin:
         if meta.overview:
-            plot_cap = 140 if page_files else 300
             plot_text = meta.overview.strip()
-            if len(plot_text) > plot_cap:
-                plot_text = plot_text[:plot_cap].rstrip() + "…"
+            if len(plot_text) > 300:
+                plot_text = plot_text[:300].rstrip() + "…"
             lines.append(f"\n📖 **Plot:** {plot_text}")
         if meta.cast:
             lines.append(f"👥 **Cast:** {', '.join(meta.cast[:5])}")
@@ -371,18 +370,7 @@ def format_autofilter_caption(
     if filter_parts:
         lines.append(f"🎯 **Filter:** {' • '.join(filter_parts)}")
 
-    footer = "\n👇 **Select your preferred quality below to get file:**"
-    if page_files:
-        base_len = len("\n".join(lines)) + len(footer) + 2
-        budget = max(120, _CAPTION_LIMIT - 8 - base_len)
-        per_item_name = max(24, min(52, (budget // len(page_files)) - 16))
-        for i, f in enumerate(page_files):
-            num = start_idx + i + 1
-            disp = _clean_display_filename(f.get("file_name", "File"), max_len=per_item_name)
-            fsize = _compact_file_size(f.get("file_size"))
-            lines.append(f"**{num}.** `{disp}` ({fsize})")
-
-    lines.append(footer)
+    lines.append("\n👇 **Select your preferred file below:**")
     caption = "\n".join(lines)
     if len(caption) > _CAPTION_LIMIT:
         caption = caption[: _CAPTION_LIMIT - 4].rstrip() + "..."

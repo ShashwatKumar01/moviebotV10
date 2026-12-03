@@ -498,7 +498,7 @@ def _build_step2_caption_and_keyboard(
     page: int = 1,
     is_admin: bool = False,
     share_url: str | None = None,
-    page_size: int = 6,
+    page_size: int = 8,
 ):
     """Build Step 2 numbered file caption + keyboard from in-memory filtered files."""
     active_idx = data.get("active_idx") or 0

@@ -266,20 +266,19 @@ class TestAutoFilterCore(unittest.TestCase):
             {"_id": "f1", "file_name": "Resident.Evil.S01E01.1080p.mkv", "file_size": 1_000_000_000},
             {"_id": "f2", "file_name": "Resident.Evil.S01E02.720p.mkv", "file_size": 700_000_000},
         ]
-        user_kb = build_autofilter_keyboard(files, "iMoviesMagicBot", query_key="q1", is_admin=False, show_numbers=True)
+        user_kb = build_autofilter_keyboard(files, "iMoviesMagicBot", query_key="q1", is_admin=False)
         user_btn_texts = [b.text for r in user_kb.inline_keyboard for b in r]
         self.assertNotIn("🚀 Post to Updates Channel", user_btn_texts)
         self.assertNotIn("📢 Post to Public Channel", user_btn_texts)
-        self.assertIn("📺 Season", user_btn_texts)
-        self.assertIn("🎚️ Quality", user_btn_texts)
-        self.assertTrue(any("1. 1080P" in t for t in user_btn_texts))
+        self.assertEqual([b.text for b in user_kb.inline_keyboard[0]], ["📺 Select Season", "🎚️ Select Quality"])
+        self.assertIn("Resident.Evil.S01E01.1080p.mkv", user_kb.inline_keyboard[1][0].text)
 
         admin_kb = build_autofilter_keyboard(files, "iMoviesMagicBot", query_key="q1", is_admin=True)
         admin_btn_texts = [b.text for r in admin_kb.inline_keyboard for b in r]
         self.assertIn("🚀 Post to Updates Channel", admin_btn_texts)
         self.assertIn("📢 Post to Public Channel", admin_btn_texts)
 
-        # Numbered file list caption check & 1024-char bound
+        # Clean caption (no file list clutter) + filename on buttons + top filter row + bottom pagination
         from autofilter_bot.bot.keyboards import (
             build_quality_picker_keyboard,
             build_season_picker_keyboard,
@@ -288,13 +287,20 @@ class TestAutoFilterCore(unittest.TestCase):
             filter_autofilter_files,
         )
         many_files = [
-            {"_id": f"id{i}", "file_name": f"@ClipmateZone Panchayat (2026) S0{i%2+4}E0{i} {q} HEVC HDRip Hindi.mkv", "file_size": 1_500_000_000}
-            for i, q in enumerate(["1080p", "720p", "480p", "1080p", "720p", "480p"], start=1)
+            {"_id": f"id{i}", "file_name": f"@ClipmateZone Panchayat (2026) S0{i%2+4}E0{i} {q} HEVC Hindi.mkv", "file_size": 1_500_000_000}
+            for i, q in enumerate(["1080p", "720p", "480p", "1080p", "720p", "480p", "1080p", "720p", "480p"], start=1)
         ]
-        cap_with_files = format_autofilter_caption(meta, file_count=len(many_files), is_admin=True, page_files=many_files, start_idx=0)
-        self.assertLessEqual(len(cap_with_files), 1024)
-        self.assertIn("**1.** `Panchayat", cap_with_files)
-        self.assertIn("**6.** `Panchayat", cap_with_files)
+        cap_clean = format_autofilter_caption(meta, file_count=len(many_files), is_admin=True, page_files=many_files[:8], active_season=5)
+        self.assertLessEqual(len(cap_clean), 1024)
+        self.assertNotIn("**1.**", cap_clean)
+        self.assertIn("🎯 **Filter:** Season 05", cap_clean)
+
+        kb_paged = build_autofilter_keyboard(many_files, "iMoviesMagicBot", page=1, page_size=8, query_key="q1", season_filter=5)
+        self.assertEqual(kb_paged.inline_keyboard[0][0].text, "📺 S05 ✓")
+        self.assertIn("Panchayat (2026) S05E01 1080p", kb_paged.inline_keyboard[1][0].text)
+        # Pagination sits below the 8 file rows (row index 9)
+        self.assertEqual(kb_paged.inline_keyboard[9][-1].text, "Next ▶️")
+
         self.assertEqual(collect_available_seasons(many_files), [4, 5])
         self.assertEqual(collect_available_qualities(many_files), ["480P", "720P", "1080P"])
         s5_1080 = filter_autofilter_files(many_files, season=5, quality="1080P")
