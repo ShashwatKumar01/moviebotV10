@@ -155,9 +155,10 @@ class Database:
         except Exception:
             return 0
 
-    async def search_files(self, query: str, max_results: int = 100) -> list[dict[str, Any]]:
+    async def search_files(self, query: str, max_results: int = 200) -> list[dict[str, Any]]:
         """Search files in MongoDB by movie/series keyword.
-        Uses exact phrase sequence matching with flexible word separators (matching ImoviesMagicBot).
+        Matches Secondary Bot (ia_filterdb) semantics: sorts newest ($natural: -1),
+        avoids trailing word-boundary blocking S05E01, and falls back to caption.
         """
         query_clean = query.strip()
         if not query_clean:
@@ -168,7 +169,6 @@ class Database:
         if cached is not None:
             return cached
 
-        # Words in query
         words = [re.escape(w) for w in query_clean.split() if w]
         if not words:
             return []
@@ -176,22 +176,29 @@ class Database:
         if len(words) == 1:
             raw_pattern = r"(\b|[\.\+\-_])" + words[0] + r"(\b|[\.\+\-_])"
         else:
-            # Matches words in ordered sequence with flexible separators (spaces, dots, underscores, dashes)
-            raw_pattern = r"(\b|[\.\+\-_])" + r".*[\s\.\+\-_]".join(words) + r"(\b|[\.\+\-_])"
+            # Match words in sequence with flexible separators; omit trailing boundary so "S05" matches "S05E01"
+            raw_pattern = r"(\b|[\.\+\-_])" + r".*[\s\.\+\-_]".join(words)
 
         filter_query = {"file_name": {"$regex": raw_pattern, "$options": "i"}}
 
         try:
-            cursor = self.files.find(filter_query).sort("_id", -1).limit(max_results)
+            cursor = self.files.find(filter_query).sort("$natural", -1).limit(max_results)
             results = await cursor.to_list(length=max_results)
 
-            # If no results found with word-boundary pattern, try relaxed sequence
+            # Fallback 1: relaxed sequence on file_name (e.g. "Panchayat S05" -> "Panchayat.*S05")
             if not results and len(words) > 1:
                 relaxed_pattern = r".*".join(words)
-                cursor = self.files.find({"file_name": {"$regex": relaxed_pattern, "$options": "i"}}).sort("_id", -1).limit(max_results)
+                cursor = self.files.find({"file_name": {"$regex": relaxed_pattern, "$options": "i"}}).sort("$natural", -1).limit(max_results)
                 results = await cursor.to_list(length=max_results)
 
-            SEARCH_CACHE.set(cache_key, results, ttl_seconds=300)
+            # Fallback 2: search caption in case file_name lacked the season/title keyword
+            if not results:
+                cap_pattern = r".*".join(words) if len(words) > 1 else raw_pattern
+                cursor = self.files.find({"caption": {"$regex": cap_pattern, "$options": "i"}}).sort("$natural", -1).limit(max_results)
+                results = await cursor.to_list(length=max_results)
+
+            if results:
+                SEARCH_CACHE.set(cache_key, results, ttl_seconds=60)
             return results
         except Exception as exc:
             logger.error("Error searching MongoDB for %r: %s", query, exc)

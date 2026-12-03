@@ -513,6 +513,18 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertEqual(grouped[0]["title"], "Inception")
         self.assertEqual(grouped[0]["file_count"], 2)
 
+        # Query with explicit season (e.g. "Panchayat S05") must match S05E01 / _S05_E01_ and exclude S04
+        tv_files = [
+            {"file_name": "Panchayat.S05E01.2025.720p.mkv", "file_size": 500_000_000},
+            {"file_name": "Panchayat_S05_E02_2025_1080p.mkv", "file_size": 900_000_000},
+            {"file_name": "Panchayat.S04E01.2024.720p.mkv", "file_size": 500_000_000},
+        ]
+        grouped_s05 = group_files_by_title(tv_files, "Panchayat S05")
+        self.assertEqual(len(grouped_s05), 1)
+        self.assertEqual(grouped_s05[0]["title"], "Panchayat")
+        self.assertEqual(grouped_s05[0]["season"], 5)
+        self.assertEqual(grouped_s05[0]["file_count"], 2)
+
     def test_format_file_caption_prefix_and_sanitization(self):
         import utils
         from utils import format_file_caption

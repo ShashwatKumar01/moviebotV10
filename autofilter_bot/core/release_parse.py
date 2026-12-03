@@ -44,7 +44,8 @@ def humanize_filename(name: str | None) -> str:
 
 def parse_release(name: str | None) -> ParsedRelease:
     raw = name or ""
-    clean = raw
+    # Replace underscores with spaces so \b word-boundary regexes match _S05_E01_ and _2025_ cleanly
+    clean = re.sub(r"_+", " ", raw)
 
     # Extract quality
     q_match = _QUALITY_RE.search(clean)

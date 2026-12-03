@@ -156,9 +156,9 @@ async def process_search_query(
         pass
 
     # 1. Search MongoDB files
-    files = await db.search_files(query_text, max_results=100)
+    files = await db.search_files(query_text, max_results=200)
     if not files and query_text != raw_query.strip():
-        files = await db.search_files(raw_query.strip(), max_results=100)
+        files = await db.search_files(raw_query.strip(), max_results=200)
 
     if not files:
         if wait_msg:
@@ -238,13 +238,15 @@ def group_files_by_title(files: list[dict[str, Any]], query_text: str) -> list[d
         fname = f.get("file_name", "")
         parsed = parse_release(fname)
         actual_title = parsed.title.strip() if parsed.title else fname[:30].strip()
+        season_val = parsed.season if parsed.is_tv else None
 
-        # Double check: actual title must contain query words
-        t_lower = actual_title.lower()
-        if query_words and not all(w in t_lower for w in query_words):
+        # Double check: actual title + parsed season must contain query words (e.g. "Panchayat S05")
+        match_surface = actual_title.lower()
+        if season_val is not None:
+            match_surface += f" s{season_val:02d} s{season_val} season {season_val}"
+        if query_words and not all(w in match_surface for w in query_words):
             continue
 
-        season_val = parsed.season if parsed.is_tv else None
         key = (actual_title.lower(), season_val, parsed.year, parsed.is_tv)
         if key not in grouped_map:
             grouped_map[key] = {

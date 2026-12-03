@@ -54,6 +54,11 @@ def register_channel_watcher(app: Client, config: Config, db: Database) -> None:
 
         filename = media.file_name
         logger.info("New library file detected in %s: %s", chat_id, filename)
+        try:
+            from ..core.cache import SEARCH_CACHE
+            SEARCH_CACHE.clear()
+        except Exception:
+            pass
 
         # Parse title & year
         parsed = parse_release(filename)

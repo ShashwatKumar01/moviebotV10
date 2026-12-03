@@ -70,6 +70,11 @@ async def save_file(media):
             return False, 0
         else:
             logger.info(f'{getattr(media, "file_name", "NO_FILE")} is saved to database')
+            try:
+                from autofilter_bot.core.cache import SEARCH_CACHE
+                SEARCH_CACHE.clear()
+            except Exception:
+                pass
             return True, 1
 
 async def get_search_results(query, file_type=None, max_results=10, offset=0, filter=False):
