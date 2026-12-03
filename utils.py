@@ -516,37 +516,53 @@ def sanitize_caption(caption):
     cleaned = _BLANK_LINES_PATTERN.sub("\n\n", cleaned).strip()
     replacement = f"@{MAIN_CHANNEL_USRNM}"
     if USERNAME_PATTERN.search(cleaned):
-        return USERNAME_PATTERN.sub(replacement, cleaned)
+        return USERNAME_PATTERN.sub(
+            lambda m: m.group(0) if m.group(0).lower() == "@imoviesmagic" else replacement,
+            cleaned,
+        )
     return cleaned
 
 
 _PREFIX_HANDLE_RE = re.compile(r"^(?:<[^>]+>\s*)*@imoviesmagic\b", re.IGNORECASE)
 
 
+def _ensure_inline_brand(text):
+    stripped = (text or "").strip()
+    if not stripped:
+        return "@Imoviesmagic"
+    if _PREFIX_HANDLE_RE.match(stripped):
+        return stripped
+    return f"@Imoviesmagic {stripped}"
+
+
 def format_file_caption(file_name, file_size, raw_caption=None, template=None):
-    """Build file caption with sanitized mentions and guaranteed @Imoviesmagic start prefix."""
+    """Build file caption with sanitized mentions and @Imoviesmagic right before the file name."""
     clean_name = "" if file_name is None else str(file_name)
     clean_size = "" if file_size is None else str(file_size)
     cleaned_raw = sanitize_caption(raw_caption) if raw_caption else ""
     effective_raw = cleaned_raw or clean_name
 
     tpl = CUSTOM_FILE_CAPTION if template is None else template
-    formatted = None
     if tpl:
+        already_branded = bool(re.search(r"@imoviesmagic\b", tpl, re.IGNORECASE))
+        if not already_branded:
+            if "{file_caption}" in tpl:
+                effective_raw = _ensure_inline_brand(effective_raw)
+            elif "{file_name}" in tpl:
+                clean_name = _ensure_inline_brand(clean_name)
         try:
             formatted = tpl.format(
                 file_name=clean_name,
                 file_size=clean_size,
                 file_caption=effective_raw,
             )
+            if not re.search(r"@imoviesmagic\b", formatted, re.IGNORECASE):
+                formatted = _ensure_inline_brand(formatted)
+            return formatted
         except Exception as exc:
             logger.exception(exc)
-            formatted = None
 
-    result = (formatted if formatted is not None else effective_raw) or clean_name
-    if not _PREFIX_HANDLE_RE.match(result.strip()):
-        result = f"@Imoviesmagic\n\n{result}" if result else "@Imoviesmagic"
-    return result
+    return _ensure_inline_brand(effective_raw or clean_name)
 
 async def get_settings(group_id):
     settings = temp.SETTINGS.get(group_id)

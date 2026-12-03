@@ -37,14 +37,13 @@ from pyrogram import idle
 from lazybot import LazyPrincessBot
 
 from util.keepalive import ping_server
+from util.session_health import session_watchdog_loop
 from lazybot.clients import initialize_clients
 from autofilter_bot.config import load_primary_config
 from autofilter_bot.runner import start_primary_bot, stop_primary_bot
 
 
 PORT = "8080"
-LazyPrincessBot.start()
-loop = asyncio.get_event_loop()
 
 
 async def Lazy_start():
@@ -52,10 +51,11 @@ async def Lazy_start():
     print(' Initalizing Telegram Bot ')
     if not os.path.isdir(DOWNLOAD_LOCATION):
         os.makedirs(DOWNLOAD_LOCATION)
+    await LazyPrincessBot.start()
     bot_info = await LazyPrincessBot.get_me()
     LazyPrincessBot.username = bot_info.username
     await initialize_clients()
-    if ON_HEROKU:
+    if ON_HEROKU or (URL and "0.0.0.0" not in URL):
         asyncio.create_task(ping_server())
     b_users, b_chats , lz_verified = await db.get_banned()
     temp.BANNED_USERS = b_users
@@ -102,13 +102,33 @@ async def Lazy_start():
     except Exception as exc:
         logging.error("Failed to start Primary AutoFilter Bot: %s", exc, exc_info=True)
 
+    watchdog_task = asyncio.create_task(
+        session_watchdog_loop(
+            lambda: [
+                ("SecondaryBot", LazyPrincessBot),
+                ("PrimaryBot", getattr(temp, "PRIMARY_APP", None) or primary_app),
+            ],
+            interval_seconds=45,
+        )
+    )
+
     try:
         await idle()
     finally:
+        watchdog_task.cancel()
+        try:
+            await watchdog_task
+        except asyncio.CancelledError:
+            pass
         await stop_primary_bot(primary_app, primary_scheduler)
+        try:
+            await LazyPrincessBot.stop()
+        except Exception:
+            pass
 
 if __name__ == '__main__':
     try:
+        loop = asyncio.get_event_loop()
         loop.run_until_complete(Lazy_start())
         logging.info('-----------------------🧐 Service running in Lazy Mode 😴-----------------------')
     except KeyboardInterrupt:

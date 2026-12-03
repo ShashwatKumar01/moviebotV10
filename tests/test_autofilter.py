@@ -517,28 +517,36 @@ class TestAutoFilterCore(unittest.TestCase):
         import utils
         from utils import format_file_caption
 
-        # Custom template without @Imoviesmagic should get @Imoviesmagic prepended
+        # Custom template without @Imoviesmagic should place @Imoviesmagic inline before file name
         cap1 = format_file_caption(
             "Movie.mkv",
             "1.20 GB",
             "Uploaded by @OtherChannel\nsent via @SpamBot\nMovie 2026",
-            template="🎦 <b>File:</b> {file_caption}\n⚙️ {file_size}",
+            template="🎦 <b>File Name:</b> <i>{file_caption}</i>\n⚙️ {file_size}",
         )
-        self.assertTrue(cap1.startswith("@Imoviesmagic\n\n"))
+        self.assertTrue(cap1.startswith("🎦 <b>File Name:</b> <i>@Imoviesmagic "))
         self.assertIn(f"@{utils.MAIN_CHANNEL_USRNM}", cap1)
         self.assertNotIn("@OtherChannel", cap1)
         self.assertNotIn("sent via", cap1)
 
-        # Template already starting with @Imoviesmagic should not duplicate it
-        cap2 = format_file_caption(
+        # File-name-only template should place @Imoviesmagic inline before file_name
+        cap_fn = format_file_caption(
             "Movie.mkv",
             "1.20 GB",
             None,
-            template="@Imoviesmagic\n\n{file_caption} ({file_size})",
+            template="🎦 {file_name} ({file_size})",
         )
-        self.assertTrue(cap2.startswith("@Imoviesmagic\n\n"))
+        self.assertEqual(cap_fn, "🎦 @Imoviesmagic Movie.mkv (1.20 GB)")
+
+        # Already starting with @Imoviesmagic should not duplicate it
+        cap2 = format_file_caption(
+            "Movie.mkv",
+            "1.20 GB",
+            "@Imoviesmagic Movie.mkv",
+            template="🎦 {file_caption} ({file_size})",
+        )
         self.assertEqual(cap2.lower().count("@imoviesmagic"), 1)
-        self.assertIn("Movie.mkv", cap2)
+        self.assertEqual(cap2, "🎦 @Imoviesmagic Movie.mkv (1.20 GB)")
 
     def test_stream_range_chunk_calculation(self):
         from util.range_utils import calculate_range_chunks, select_chunk_size
@@ -613,6 +621,31 @@ class TestAutoFilterCore(unittest.TestCase):
         q_pm.message.chat = MagicMock(type=mock_enums.ChatType.PRIVATE)
         q_pm.answer = AsyncMock()
         self.assertTrue(run_sync(_check_group_requester(q_pm, "grp_1")))
+
+    def test_session_health_checks(self):
+        from util.session_health import is_session_healthy
+
+        # Disconnected client -> unhealthy
+        c1 = MagicMock(is_connected=False)
+        self.assertFalse(is_session_healthy(c1))
+
+        # Connected client with dead recv_task -> unhealthy
+        c2 = MagicMock(is_connected=True)
+        c2.session = MagicMock(
+            connection=object(),
+            ping_task=MagicMock(done=MagicMock(return_value=False)),
+            recv_task=MagicMock(done=MagicMock(return_value=True)),
+        )
+        self.assertFalse(is_session_healthy(c2))
+
+        # Connected client with active connection and running tasks -> healthy
+        c3 = MagicMock(is_connected=True)
+        c3.session = MagicMock(
+            connection=object(),
+            ping_task=MagicMock(done=MagicMock(return_value=False)),
+            recv_task=MagicMock(done=MagicMock(return_value=False)),
+        )
+        self.assertTrue(is_session_healthy(c3))
 
 
 
