@@ -293,9 +293,40 @@ def format_screenshot_2_caption(meta: MediaMeta) -> str:
 format_media_caption = format_screenshot_2_caption
 
 
-def format_autofilter_caption(meta: MediaMeta, file_count: int = 1, is_admin: bool = False) -> str:
+_PREFIX_AT_RE = re.compile(r"^(?:\[?@[A-Za-z0-9_]+\]?\s*)+")
+
+
+def _compact_file_size(size: int | float | None) -> str:
+    if not size or size <= 0:
+        return "N/A"
+    units = ("B", "KB", "MB", "GB", "TB")
+    val = float(size)
+    idx = 0
+    while val >= 1024 and idx < len(units) - 1:
+        val /= 1024
+        idx += 1
+    return f"{val:.1f} {units[idx]}"
+
+
+def _clean_display_filename(raw_name: str, max_len: int = 48) -> str:
+    name = _PREFIX_AT_RE.sub("", (raw_name or "File").strip()).strip() or (raw_name or "File").strip()
+    if len(name) > max_len:
+        name = name[: max_len - 1].rstrip() + "…"
+    return name
+
+
+def format_autofilter_caption(
+    meta: MediaMeta,
+    file_count: int = 1,
+    is_admin: bool = False,
+    page_files: list[dict] | None = None,
+    start_idx: int = 0,
+    active_season: int | None = None,
+    active_quality: str | None = None,
+) -> str:
     """Rich card sent in Group/PM when user searches a movie/series.
-    Includes Release Date above Duration, and for Admins includes Plot and Cast details.
+    Includes Release Date above Duration, optional numbered file list on the page,
+    and for Admins includes Plot and Cast details.
     """
     title_str = meta.title.strip()
     year_str = f"({meta.year})" if meta.year else ""
@@ -320,9 +351,10 @@ def format_autofilter_caption(meta: MediaMeta, file_count: int = 1, is_admin: bo
     # Extended details for Admin requests
     if is_admin:
         if meta.overview:
+            plot_cap = 140 if page_files else 300
             plot_text = meta.overview.strip()
-            if len(plot_text) > 300:
-                plot_text = plot_text[:300].rstrip() + "…"
+            if len(plot_text) > plot_cap:
+                plot_text = plot_text[:plot_cap].rstrip() + "…"
             lines.append(f"\n📖 **Plot:** {plot_text}")
         if meta.cast:
             lines.append(f"👥 **Cast:** {', '.join(meta.cast[:5])}")
@@ -330,9 +362,31 @@ def format_autofilter_caption(meta: MediaMeta, file_count: int = 1, is_admin: bo
             lines.append(f"🎧 **Languages:** {', '.join(meta.languages)}")
 
     lines.append(f"\n📂 **Available Files:** {file_count} file(s) found in library.")
-    lines.append("\n👇 **Select your preferred quality below to get file:**")
 
-    return "\n".join(lines)
+    filter_parts: list[str] = []
+    if active_season is not None:
+        filter_parts.append(f"Season {active_season:02d}")
+    if active_quality:
+        filter_parts.append(active_quality.upper())
+    if filter_parts:
+        lines.append(f"🎯 **Filter:** {' • '.join(filter_parts)}")
+
+    footer = "\n👇 **Select your preferred quality below to get file:**"
+    if page_files:
+        base_len = len("\n".join(lines)) + len(footer) + 2
+        budget = max(120, _CAPTION_LIMIT - 8 - base_len)
+        per_item_name = max(24, min(52, (budget // len(page_files)) - 16))
+        for i, f in enumerate(page_files):
+            num = start_idx + i + 1
+            disp = _clean_display_filename(f.get("file_name", "File"), max_len=per_item_name)
+            fsize = _compact_file_size(f.get("file_size"))
+            lines.append(f"**{num}.** `{disp}` ({fsize})")
+
+    lines.append(footer)
+    caption = "\n".join(lines)
+    if len(caption) > _CAPTION_LIMIT:
+        caption = caption[: _CAPTION_LIMIT - 4].rstrip() + "..."
+    return caption
 
 
 def _extract_media_meta(data: dict, media_type: str) -> MediaMeta:

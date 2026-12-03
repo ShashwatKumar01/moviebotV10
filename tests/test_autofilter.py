@@ -262,16 +262,47 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertIn("👥 **Cast:** Milla Jovovich, Michelle Rodriguez", admin_caption)
 
         # 3. Admin keyboard has posting buttons
-        files = [{"_id": "f1", "file_name": "Resident.Evil.1080p.mkv", "file_size": 1000000}]
-        user_kb = build_autofilter_keyboard(files, "iMoviesMagicBot", query_key="q1", is_admin=False)
+        files = [
+            {"_id": "f1", "file_name": "Resident.Evil.S01E01.1080p.mkv", "file_size": 1_000_000_000},
+            {"_id": "f2", "file_name": "Resident.Evil.S01E02.720p.mkv", "file_size": 700_000_000},
+        ]
+        user_kb = build_autofilter_keyboard(files, "iMoviesMagicBot", query_key="q1", is_admin=False, show_numbers=True)
         user_btn_texts = [b.text for r in user_kb.inline_keyboard for b in r]
         self.assertNotIn("🚀 Post to Updates Channel", user_btn_texts)
         self.assertNotIn("📢 Post to Public Channel", user_btn_texts)
+        self.assertIn("📺 Season", user_btn_texts)
+        self.assertIn("🎚️ Quality", user_btn_texts)
+        self.assertTrue(any("1. 1080P" in t for t in user_btn_texts))
 
         admin_kb = build_autofilter_keyboard(files, "iMoviesMagicBot", query_key="q1", is_admin=True)
         admin_btn_texts = [b.text for r in admin_kb.inline_keyboard for b in r]
         self.assertIn("🚀 Post to Updates Channel", admin_btn_texts)
         self.assertIn("📢 Post to Public Channel", admin_btn_texts)
+
+        # Numbered file list caption check & 1024-char bound
+        from autofilter_bot.bot.keyboards import (
+            build_quality_picker_keyboard,
+            build_season_picker_keyboard,
+            collect_available_qualities,
+            collect_available_seasons,
+            filter_autofilter_files,
+        )
+        many_files = [
+            {"_id": f"id{i}", "file_name": f"@ClipmateZone Panchayat (2026) S0{i%2+4}E0{i} {q} HEVC HDRip Hindi.mkv", "file_size": 1_500_000_000}
+            for i, q in enumerate(["1080p", "720p", "480p", "1080p", "720p", "480p"], start=1)
+        ]
+        cap_with_files = format_autofilter_caption(meta, file_count=len(many_files), is_admin=True, page_files=many_files, start_idx=0)
+        self.assertLessEqual(len(cap_with_files), 1024)
+        self.assertIn("**1.** `Panchayat", cap_with_files)
+        self.assertIn("**6.** `Panchayat", cap_with_files)
+        self.assertEqual(collect_available_seasons(many_files), [4, 5])
+        self.assertEqual(collect_available_qualities(many_files), ["480P", "720P", "1080P"])
+        s5_1080 = filter_autofilter_files(many_files, season=5, quality="1080P")
+        self.assertGreaterEqual(len(s5_1080), 1)
+        sk = build_season_picker_keyboard([4, 5], "q1", active_season=5)
+        self.assertIn("✅ Season 5", [b.text for r in sk.inline_keyboard for b in r])
+        qk = build_quality_picker_keyboard(["720P", "1080P"], "q1", active_quality="1080P")
+        self.assertIn("✅ 1080P", [b.text for r in qk.inline_keyboard for b in r])
 
     def test_ordered_phrase_regex_search(self):
         query = "Love always"
@@ -581,36 +612,37 @@ class TestAutoFilterCore(unittest.TestCase):
         import utils
         from utils import format_file_caption
 
-        # Custom template without @Imoviesmagic should place @Imoviesmagic inline before file name
+        brand = f"@{utils.MAIN_CHANNEL_USRNM}"
+        # Custom template should normalize other handles (including old @Imoviesmagic) to brand (@BotsXP) inline before file name
         cap1 = format_file_caption(
             "Movie.mkv",
             "1.20 GB",
-            "Uploaded by @OtherChannel\nsent via @SpamBot\nMovie 2026",
+            "Uploaded by @OtherChannel\nsent via @SpamBot\n@Imoviesmagic Movie 2026",
             template="🎦 <b>File Name:</b> <i>{file_caption}</i>\n⚙️ {file_size}",
         )
-        self.assertTrue(cap1.startswith("🎦 <b>File Name:</b> <i>@Imoviesmagic "))
-        self.assertIn(f"@{utils.MAIN_CHANNEL_USRNM}", cap1)
+        self.assertTrue(cap1.startswith(f"🎦 <b>File Name:</b> <i>{brand} "))
         self.assertNotIn("@OtherChannel", cap1)
+        self.assertNotIn("@Imoviesmagic", cap1)
         self.assertNotIn("sent via", cap1)
 
-        # File-name-only template should place @Imoviesmagic inline before file_name
+        # File-name-only template should place brand inline before file_name
         cap_fn = format_file_caption(
             "Movie.mkv",
             "1.20 GB",
             None,
             template="🎦 {file_name} ({file_size})",
         )
-        self.assertEqual(cap_fn, "🎦 @Imoviesmagic Movie.mkv (1.20 GB)")
+        self.assertEqual(cap_fn, f"🎦 {brand} Movie.mkv (1.20 GB)")
 
-        # Already starting with @Imoviesmagic should not duplicate it
+        # Already starting with [@BotsXP] should not prepend a duplicate brand
         cap2 = format_file_caption(
             "Movie.mkv",
             "1.20 GB",
-            "@Imoviesmagic Movie.mkv",
+            f"[{brand}] Movie.mkv",
             template="🎦 {file_caption} ({file_size})",
         )
-        self.assertEqual(cap2.lower().count("@imoviesmagic"), 1)
-        self.assertEqual(cap2, "🎦 @Imoviesmagic Movie.mkv (1.20 GB)")
+        self.assertEqual(cap2.lower().count(brand.lower()), 1)
+        self.assertEqual(cap2, f"🎦 [{brand}] Movie.mkv (1.20 GB)")
 
     def test_stream_range_chunk_calculation(self):
         from util.range_utils import calculate_range_chunks, select_chunk_size

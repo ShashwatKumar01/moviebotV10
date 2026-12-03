@@ -535,67 +535,71 @@ async def search_gagala(text):
     return await asyncio.to_thread(_search_gagala_sync, text)
 
 
-USERNAME_PATTERN = re.compile(r"@[A-Za-z0-9_]{5,32}")
+USERNAME_PATTERN = re.compile(r"@[A-Za-z0-9_]{4,32}")
 _PROMO_LINE_PATTERN = re.compile(r"^[^\n]*(sent via|joined via)[^\n]*\n?", re.IGNORECASE | re.MULTILINE)
 _BLANK_LINES_PATTERN = re.compile(r"\n{3,}")
 
 
+def _get_brand_handle():
+    raw = (MAIN_CHANNEL_USRNM or "BotsXP").strip().lstrip("@")
+    return f"@{raw or 'BotsXP'}"
+
+
 def sanitize_caption(caption):
     """Replace any @username mention in a caption (from source channels)
-    with our own handle, and drop common promo-bot lines."""
+    with our configured brand handle, and drop common promo-bot lines."""
     if not caption:
         return caption
     cleaned = _PROMO_LINE_PATTERN.sub("", caption)
     cleaned = _BLANK_LINES_PATTERN.sub("\n\n", cleaned).strip()
-    replacement = f"@{MAIN_CHANNEL_USRNM}"
+    replacement = _get_brand_handle()
     if USERNAME_PATTERN.search(cleaned):
         return USERNAME_PATTERN.sub(
-            lambda m: m.group(0) if m.group(0).lower() == "@imoviesmagic" else replacement,
+            lambda m: m.group(0) if m.group(0).lower() == replacement.lower() else replacement,
             cleaned,
         )
     return cleaned
 
 
-_PREFIX_HANDLE_RE = re.compile(r"^(?:<[^>]+>\s*)*@imoviesmagic\b", re.IGNORECASE)
-
-
-def _ensure_inline_brand(text):
+def _ensure_inline_brand(text, brand_handle=None):
+    brand = (brand_handle or _get_brand_handle()).strip()
     stripped = (text or "").strip()
     if not stripped:
-        return "@Imoviesmagic"
-    if _PREFIX_HANDLE_RE.match(stripped):
+        return brand
+    if re.match(rf"^(?:<[^>]+>\s*|[\[\(]\s*)*{re.escape(brand)}\b", stripped, re.IGNORECASE):
         return stripped
-    return f"@Imoviesmagic {stripped}"
+    return f"{brand} {stripped}"
 
 
 def format_file_caption(file_name, file_size, raw_caption=None, template=None):
-    """Build file caption with sanitized mentions and @Imoviesmagic right before the file name."""
+    """Build file caption with sanitized mentions and brand handle right before the file name."""
+    brand = _get_brand_handle()
     clean_name = "" if file_name is None else str(file_name)
     clean_size = "" if file_size is None else str(file_size)
     cleaned_raw = sanitize_caption(raw_caption) if raw_caption else ""
-    effective_raw = cleaned_raw or clean_name
+    effective_raw = cleaned_raw or sanitize_caption(clean_name)
 
     tpl = CUSTOM_FILE_CAPTION if template is None else template
     if tpl:
-        already_branded = bool(re.search(r"@imoviesmagic\b", tpl, re.IGNORECASE))
+        already_branded = bool(re.search(rf"{re.escape(brand)}\b", tpl, re.IGNORECASE))
         if not already_branded:
             if "{file_caption}" in tpl:
-                effective_raw = _ensure_inline_brand(effective_raw)
+                effective_raw = _ensure_inline_brand(effective_raw, brand)
             elif "{file_name}" in tpl:
-                clean_name = _ensure_inline_brand(clean_name)
+                clean_name = _ensure_inline_brand(clean_name, brand)
         try:
             formatted = tpl.format(
                 file_name=clean_name,
                 file_size=clean_size,
                 file_caption=effective_raw,
             )
-            if not re.search(r"@imoviesmagic\b", formatted, re.IGNORECASE):
-                formatted = _ensure_inline_brand(formatted)
+            if not re.search(rf"{re.escape(brand)}\b", formatted, re.IGNORECASE):
+                formatted = _ensure_inline_brand(formatted, brand)
             return formatted
         except Exception as exc:
             logger.exception(exc)
 
-    return _ensure_inline_brand(effective_raw or clean_name)
+    return _ensure_inline_brand(effective_raw or clean_name, brand)
 
 async def get_settings(group_id):
     settings = temp.SETTINGS.get(group_id)

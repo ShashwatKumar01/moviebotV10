@@ -121,6 +121,33 @@ async def get_search_results(query, file_type=None, max_results=10, offset=0, fi
 
     return files, next_offset, total_results
 
+
+async def get_search_batch(query, file_type=None, max_results=120):
+    """Fetch a bounded batch of matching Media docs without a slow count_documents scan."""
+    query = (query or "").strip()
+    if not query:
+        raw_pattern = "."
+    elif " " not in query:
+        raw_pattern = r"(\b|[\.\+\-_])" + re.escape(query) + r"(\b|[\.\+\-_])"
+    else:
+        raw_pattern = query.replace(" ", r".*[\s\.\+\-_]")
+
+    try:
+        regex = re.compile(raw_pattern, flags=re.IGNORECASE)
+    except Exception:
+        return []
+
+    if USE_CAPTION_FILTER:
+        filter_q = {"$or": [{"file_name": regex}, {"caption": regex}]}
+    else:
+        filter_q = {"file_name": regex}
+
+    if file_type:
+        filter_q["file_type"] = file_type
+
+    cursor = Media.find(filter_q).sort("$natural", -1).limit(max_results)
+    return await cursor.to_list(length=max_results)
+
 async def get_search_results_badAss_LazyDeveloperr(chat_id, query, file_type=None, max_results=10, offset=0, filter=False):
     """For given query return (results, next_offset)"""
     if chat_id is not None:
@@ -178,6 +205,33 @@ async def get_search_results_badAss_LazyDeveloperr(chat_id, query, file_type=Non
     files = await cursor.to_list(length=max_results)
 
     return files, next_offset, total_results
+
+
+async def get_search_batch(query, file_type=None, max_results=120):
+    """Fetch a bounded batch of matching Media docs without a slow count_documents scan."""
+    query = (query or "").strip()
+    if not query:
+        raw_pattern = "."
+    elif " " not in query:
+        raw_pattern = r"(\b|[\.\+\-_])" + re.escape(query) + r"(\b|[\.\+\-_])"
+    else:
+        raw_pattern = query.replace(" ", r".*[\s\.\+\-_]")
+
+    try:
+        regex = re.compile(raw_pattern, flags=re.IGNORECASE)
+    except Exception:
+        return []
+
+    if USE_CAPTION_FILTER:
+        filter_q = {"$or": [{"file_name": regex}, {"caption": regex}]}
+    else:
+        filter_q = {"file_name": regex}
+
+    if file_type:
+        filter_q["file_type"] = file_type
+
+    cursor = Media.find(filter_q).sort("$natural", -1).limit(max_results)
+    return await cursor.to_list(length=max_results)
 
 
 async def get_file_details(query):

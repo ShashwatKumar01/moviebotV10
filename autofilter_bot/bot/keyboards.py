@@ -37,26 +37,77 @@ def format_bytes(size: int | float | None) -> str:
     return f"{s:.1f} {units[i]}"
 
 
-_QUALITY_RE = re.compile(r"\b(2160p|4k|1080p|720p|480p|360p)\b", re.IGNORECASE)
+_QUALITY_RE = re.compile(
+    r"(?:^|[\s._\-\[\(])(2160p|4k|1440p|1080p|720p|540p|480p|360p)(?:$|[\s._\-\]\)])",
+    re.IGNORECASE,
+)
+_SEASON_NUM_RE = re.compile(
+    r"(?:^|[\s._\-\[\(])(?:S(\d{1,2})(?:E\d+|\b|_)|Season[\s._\-]*(\d{1,2})\b)",
+    re.IGNORECASE,
+)
+QUALITY_ORDER = ("360P", "480P", "540P", "720P", "1080P", "1440P", "2160P")
 
 
-def extract_button_label(file_name: str, file_size: int | None) -> str:
-    """Create a clean label like '720p • 1.1 GB' or 'Episode 01 • 450 MB'."""
-    q_match = _QUALITY_RE.search(file_name)
-    quality = q_match.group(1).upper() if q_match else ""
+def extract_quality_label(file_name: str) -> str | None:
+    m = _QUALITY_RE.search(file_name or "")
+    if not m:
+        return None
+    q = m.group(1).upper()
+    return "2160P" if q == "4K" else q
+
+
+def extract_season_number(file_name: str) -> int | None:
+    m = _SEASON_NUM_RE.search(file_name or "")
+    if not m:
+        return None
+    val = m.group(1) or m.group(2)
+    try:
+        num = int(val)
+        return num if 1 <= num <= 99 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def collect_available_seasons(files: list[dict[str, Any]]) -> list[int]:
+    seasons = {s for f in files if (s := extract_season_number(f.get("file_name", ""))) is not None}
+    return sorted(seasons)
+
+
+def collect_available_qualities(files: list[dict[str, Any]]) -> list[str]:
+    found = {q for f in files if (q := extract_quality_label(f.get("file_name", ""))) is not None}
+    return [q for q in QUALITY_ORDER if q in found]
+
+
+def filter_autofilter_files(
+    files: list[dict[str, Any]],
+    season: int | None = None,
+    quality: str | None = None,
+) -> list[dict[str, Any]]:
+    res = files
+    if season is not None:
+        res = [f for f in res if extract_season_number(f.get("file_name", "")) == season]
+    if quality:
+        target_q = quality.upper()
+        res = [f for f in res if extract_quality_label(f.get("file_name", "")) == target_q]
+    return res
+
+
+def extract_button_label(file_name: str, file_size: int | None, item_num: int | None = None) -> str:
+    """Create a clean label like '1. 720P (1.1 GB)' or '720P EP 01 (450 MB)'."""
+    quality = extract_quality_label(file_name) or ""
 
     ep_match = re.search(r"\b(?:E|Episode)[\.\-_ ]*(\d{1,2})\b", file_name, re.IGNORECASE)
     ep = f"EP {int(ep_match.group(1)):02d}" if ep_match else ""
 
     size_str = format_bytes(file_size)
+    num_prefix = f"{item_num}. " if item_num is not None else ""
 
     parts = [p for p in (quality, ep) if p]
     if parts:
         prefix = " ".join(parts)
-        return f"📁 {prefix} ({size_str})"
-    else:
-        short = file_name[:24].strip()
-        return f"📁 {short} ({size_str})"
+        return f"📁 {num_prefix}{prefix} ({size_str})"
+    short = file_name[:22].strip()
+    return f"📁 {num_prefix}{short} ({size_str})"
 
 
 # ==========================================
@@ -143,8 +194,12 @@ def build_autofilter_keyboard(
     trailer_url: str | None = None,
     is_admin: bool = False,
     share_url: str | None = None,
+    all_files: list[dict[str, Any]] | None = None,
+    season_filter: int | None = None,
+    quality_filter: str | None = None,
+    show_numbers: bool = False,
 ) -> InlineKeyboardMarkup:
-    """Step 2: Quality / File buttons with deep links to secondary file delivery bot."""
+    """Step 2: Numbered Quality / File buttons, fast Season/Quality filters, and deep links."""
     total_files = len(files)
     total_pages = max(1, math.ceil(total_files / page_size))
     page = max(1, min(page, total_pages))
@@ -157,17 +212,18 @@ def build_autofilter_keyboard(
     # File buttons (1 or 2 per row depending on length)
     clean_file_bot = (file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
     row: list[InlineKeyboardButton] = []
-    for f in current_files:
+    for idx, f in enumerate(current_files):
         file_id = f.get("_id") or f.get("file_id")
         file_name = f.get("file_name", "File")
         file_size = f.get("file_size")
 
-        label = extract_button_label(file_name, file_size)
+        item_num = (start_idx + idx + 1) if show_numbers else None
+        label = extract_button_label(file_name, file_size, item_num=item_num)
         clean_fid = str(file_id).strip()
         file_url = f"https://t.me/{clean_file_bot}?start=file_{clean_fid}"
         btn = InlineKeyboardButton(label, url=file_url)
 
-        if len(label) > 20:
+        if len(label) > 22:
             if row:
                 buttons.append(row)
                 row = []
@@ -179,6 +235,23 @@ def build_autofilter_keyboard(
                 row = []
     if row:
         buttons.append(row)
+
+    # Fast in-memory Season & Quality selector row
+    if query_key:
+        pool = all_files if all_files is not None else files
+        avail_seasons = collect_available_seasons(pool)
+        avail_quals = collect_available_qualities(pool)
+        filter_row: list[InlineKeyboardButton] = []
+        if avail_seasons:
+            s_label = f"📺 S{season_filter:02d} ✓" if season_filter is not None else "📺 Season"
+            filter_row.append(InlineKeyboardButton(s_label, callback_data=f"af_pick_s:{query_key}"))
+        if avail_quals:
+            q_label = f"🎚️ {quality_filter} ✓" if quality_filter else "🎚️ Quality"
+            filter_row.append(InlineKeyboardButton(q_label, callback_data=f"af_pick_q:{query_key}"))
+        if season_filter is not None or quality_filter:
+            filter_row.append(InlineKeyboardButton("🔄 Reset", callback_data=f"af_rst:{query_key}"))
+        if filter_row:
+            buttons.append(filter_row)
 
     # File pagination row
     if total_pages > 1:
@@ -206,6 +279,56 @@ def build_autofilter_keyboard(
             InlineKeyboardButton("📢 Post to Public Channel", callback_data=f"af_post_pub:{query_key}"),
         ])
 
+    return InlineKeyboardMarkup(buttons)
+
+
+def build_season_picker_keyboard(
+    seasons: list[int],
+    query_key: str,
+    active_season: int | None = None,
+) -> InlineKeyboardMarkup:
+    """Instant inline season selector showing only seasons available in this result set."""
+    buttons: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton("⇊ Select Season ⇊", callback_data="noop")]
+    ]
+    row: list[InlineKeyboardButton] = []
+    for s in seasons:
+        prefix = "✅ " if active_season == s else "📺 "
+        row.append(InlineKeyboardButton(f"{prefix}Season {s}", callback_data=f"af_set_s:{s}:{query_key}"))
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([
+        InlineKeyboardButton("🌐 All Seasons", callback_data=f"af_set_s:all:{query_key}"),
+        InlineKeyboardButton("🔙 Back to Files", callback_data=f"page_f:1:{query_key}"),
+    ])
+    return InlineKeyboardMarkup(buttons)
+
+
+def build_quality_picker_keyboard(
+    qualities: list[str],
+    query_key: str,
+    active_quality: str | None = None,
+) -> InlineKeyboardMarkup:
+    """Instant inline quality selector showing only qualities available in this result set."""
+    buttons: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton("⇊ Select Quality ⇊", callback_data="noop")]
+    ]
+    row: list[InlineKeyboardButton] = []
+    for q in qualities:
+        prefix = "✅ " if active_quality and active_quality.upper() == q.upper() else "🎬 "
+        row.append(InlineKeyboardButton(f"{prefix}{q}", callback_data=f"af_set_q:{q}:{query_key}"))
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([
+        InlineKeyboardButton("🌐 All Qualities", callback_data=f"af_set_q:all:{query_key}"),
+        InlineKeyboardButton("🔙 Back to Files", callback_data=f"page_f:1:{query_key}"),
+    ])
     return InlineKeyboardMarkup(buttons)
 
 

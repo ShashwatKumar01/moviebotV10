@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import logging
+import math
 import os
 import re
 import urllib.parse
@@ -29,6 +30,11 @@ from ..core.tmdb import (
 from .keyboards import (
     build_title_selection_keyboard,
     build_autofilter_keyboard,
+    build_season_picker_keyboard,
+    build_quality_picker_keyboard,
+    collect_available_seasons,
+    collect_available_qualities,
+    filter_autofilter_files,
 )
 from .channel_poster import post_to_updates_channel, post_to_public_channel
 from .force_sub import is_user_authorized, send_force_sub_prompt, send_force_sub_prompt_callback
@@ -395,14 +401,13 @@ async def render_selected_title(
     share_text = f"Watch {selected['title']} on iMovies"
     share_url = f"https://t.me/share/url?url={urllib.parse.quote(target_link, safe='')}&text={urllib.parse.quote(share_text)}"
 
-    caption = format_autofilter_caption(meta, file_count=len(files), is_admin=is_admin)
-
     # Force-sub check in PM: Check when movie banner with details appears
     is_auth = True
     if query.message.chat.type == ChatType.PRIVATE and config.auth_channels and user:
         is_auth = await is_user_authorized(client, user.id, config, db)
 
     if not is_auth:
+        caption = format_autofilter_caption(meta, file_count=len(files), is_admin=is_admin)
         from .force_sub import get_missing_force_sub, build_force_sub_keyboard
         missing = await get_missing_force_sub(client, user.id, config, db)
         keyboard = await build_force_sub_keyboard(
@@ -419,18 +424,15 @@ async def render_selected_title(
         full_caption = caption + fsub_notice
         photo_caption = full_caption if len(full_caption) <= 1020 else (full_caption[:1017] + "...")
     else:
-        keyboard = build_autofilter_keyboard(
-            files=files,
-            file_bot_username=file_bot,
-            page=1,
-            page_size=8,
+        photo_caption, keyboard = _build_step2_caption_and_keyboard(
+            client=client,
+            config=config,
+            data=data,
             query_key=query_key,
-            title_page=data.get("title_page", 1),
-            trailer_url=meta.trailer_url,
+            page=1,
             is_admin=is_admin,
             share_url=share_url,
         )
-        photo_caption = caption if len(caption) <= 1020 else (caption[:1017] + "...")
 
     photo = meta.poster_url or config.default_thumbnail_path
     chat_id = query.message.chat.id
@@ -486,6 +488,97 @@ async def render_selected_title(
                     await client.send_message(chat_id, text=photo_caption, reply_markup=keyboard)
             except Exception as exc:
                 logger.error("Failed to render Step 2 even with text: %s", exc)
+
+
+def _build_step2_caption_and_keyboard(
+    client: Client,
+    config: Config,
+    data: dict[str, Any],
+    query_key: str,
+    page: int = 1,
+    is_admin: bool = False,
+    share_url: str | None = None,
+    page_size: int = 6,
+):
+    """Build Step 2 numbered file caption + keyboard from in-memory filtered files."""
+    active_idx = data.get("active_idx") or 0
+    selected = data["grouped"][active_idx]
+    all_files = selected["files"]
+    meta: MediaMeta = selected.get("meta") or MediaMeta(
+        id=0,
+        title=selected["title"],
+        year=str(selected["year"]) if selected.get("year") else None,
+        overview="",
+        poster_url=None,
+        media_type="tv" if selected.get("is_tv") else "movie",
+    )
+
+    season_filter = selected.get("season_filter")
+    quality_filter = selected.get("quality_filter")
+    filtered = filter_autofilter_files(all_files, season=season_filter, quality=quality_filter)
+    if not filtered:
+        # Clear conflicting filter automatically if intersection is empty
+        filtered = filter_autofilter_files(all_files, season=season_filter, quality=None)
+        if filtered:
+            quality_filter = None
+            selected["quality_filter"] = None
+        else:
+            season_filter = None
+            quality_filter = None
+            selected["season_filter"] = None
+            selected["quality_filter"] = None
+            filtered = all_files
+
+    total_pages = max(1, math.ceil(len(filtered) / page_size))
+    page = max(1, min(page, total_pages))
+    start_idx = (page - 1) * page_size
+    page_files = filtered[start_idx : start_idx + page_size]
+
+    if share_url is None:
+        safe_bot = (getattr(getattr(client, "me", None), "username", None) or config.file_bot_username).strip().lstrip("@")
+        clean_slug = re.sub(r"[^a-zA-Z0-9]+", "-", selected["title"]).strip("-") or "movie"
+        target_link = f"https://t.me/{safe_bot}?start=getfile-{clean_slug}"
+        share_text = f"Watch {selected['title']} on iMovies"
+        share_url = f"https://t.me/share/url?url={urllib.parse.quote(target_link, safe='')}&text={urllib.parse.quote(share_text)}"
+
+    caption = format_autofilter_caption(
+        meta,
+        file_count=len(filtered),
+        is_admin=is_admin,
+        page_files=page_files,
+        start_idx=start_idx,
+        active_season=season_filter,
+        active_quality=quality_filter,
+    )
+    photo_caption = caption if len(caption) <= 1020 else (caption[:1017] + "...")
+
+    file_bot = (config.file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
+    keyboard = build_autofilter_keyboard(
+        files=filtered,
+        file_bot_username=file_bot,
+        page=page,
+        page_size=page_size,
+        query_key=query_key,
+        title_page=data.get("title_page", 1),
+        trailer_url=meta.trailer_url if meta else None,
+        is_admin=is_admin,
+        share_url=share_url,
+        all_files=all_files,
+        season_filter=season_filter,
+        quality_filter=quality_filter,
+        show_numbers=True,
+    )
+    return photo_caption, keyboard
+
+
+async def _edit_step2_message(query: CallbackQuery, caption: str, keyboard) -> None:
+    try:
+        if getattr(query.message, "photo", None):
+            await query.message.edit_caption(caption=caption, reply_markup=keyboard)
+        else:
+            await query.message.edit_text(text=caption, reply_markup=keyboard)
+    except RPCError:
+        pass
 
 
 def register_autofilter(app: Client, config: Config, db: Database) -> None:
@@ -676,9 +769,41 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
         if not await _check_group_requester(query, query_key):
             return
 
+        data = AUTOFILTER_RESULTS.get(query_key)
+        if not data:
+            return await query.answer("Session expired. Please search again.", show_alert=True)
+
+        active_idx = data.get("active_idx")
+        if active_idx is None or active_idx >= len(data["grouped"]):
+            return await query.answer("Invalid selection.", show_alert=True)
+
         user = query.from_user
-        if user:
-            await db.save_user(user.id, user.username, user.first_name)
+        is_admin = bool(user and user.id in config.admin_ids)
+        photo_caption, keyboard = _build_step2_caption_and_keyboard(
+            client=client,
+            config=config,
+            data=data,
+            query_key=query_key,
+            page=page,
+            is_admin=is_admin,
+        )
+        await _edit_step2_message(query, photo_caption, keyboard)
+        try:
+            await query.answer()
+        except RPCError:
+            pass
+
+    # -------------------------------------------------------------
+    # Step 2: Fast In-Memory Season & Quality Filter Callbacks
+    # -------------------------------------------------------------
+    @app.on_callback_query(filters.regex(r"^af_pick_(s|q):"))
+    async def cb_af_open_picker(client: Client, query: CallbackQuery) -> None:
+        parts = query.data.split(":")
+        mode = parts[0].split("_")[-1]  # 's' or 'q'
+        query_key = parts[1]
+
+        if not await _check_group_requester(query, query_key):
+            return
 
         data = AUTOFILTER_RESULTS.get(query_key)
         if not data:
@@ -689,30 +814,97 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             return await query.answer("Invalid selection.", show_alert=True)
 
         selected = data["grouped"][active_idx]
-        files = selected["files"]
-        meta: MediaMeta | None = selected.get("meta")
-
-        is_admin = bool(user and user.id in config.admin_ids)
-        safe_bot = (getattr(getattr(client, "me", None), "username", None) or config.file_bot_username).strip().lstrip("@")
-        clean_slug = re.sub(r"[^a-zA-Z0-9]+", "-", selected["title"]).strip("-") or "movie"
-        target_link = f"https://t.me/{safe_bot}?start=getfile-{clean_slug}"
-        share_text = f"Watch {selected['title']} on iMovies"
-        share_url = f"https://t.me/share/url?url={urllib.parse.quote(target_link, safe='')}&text={urllib.parse.quote(share_text)}"
-
-        keyboard = build_autofilter_keyboard(
-            files=files,
-            file_bot_username=config.file_bot_username,
-            page=page,
-            page_size=8,
-            query_key=query_key,
-            title_page=data.get("title_page", 1),
-            trailer_url=meta.trailer_url if meta else None,
-            is_admin=is_admin,
-            share_url=share_url,
-        )
+        if mode == "s":
+            seasons = collect_available_seasons(selected["files"])
+            if not seasons:
+                return await query.answer("No season tags found in these files.", show_alert=True)
+            kb = build_season_picker_keyboard(seasons, query_key, active_season=selected.get("season_filter"))
+        else:
+            pool = filter_autofilter_files(selected["files"], season=selected.get("season_filter")) or selected["files"]
+            quals = collect_available_qualities(pool)
+            if not quals:
+                return await query.answer("No quality tags found in these files.", show_alert=True)
+            kb = build_quality_picker_keyboard(quals, query_key, active_quality=selected.get("quality_filter"))
 
         try:
-            await query.edit_message_reply_markup(reply_markup=keyboard)
+            await query.edit_message_reply_markup(reply_markup=kb)
+        except RPCError:
+            pass
+        try:
+            await query.answer()
+        except RPCError:
+            pass
+
+    @app.on_callback_query(filters.regex(r"^af_set_(s|q):"))
+    async def cb_af_apply_filter(client: Client, query: CallbackQuery) -> None:
+        parts = query.data.split(":")
+        mode = parts[0].split("_")[-1]  # 's' or 'q'
+        val = parts[1]
+        query_key = parts[2]
+
+        if not await _check_group_requester(query, query_key):
+            return
+
+        data = AUTOFILTER_RESULTS.get(query_key)
+        if not data:
+            return await query.answer("Session expired. Please search again.", show_alert=True)
+
+        active_idx = data.get("active_idx")
+        if active_idx is None or active_idx >= len(data["grouped"]):
+            return await query.answer("Invalid selection.", show_alert=True)
+
+        selected = data["grouped"][active_idx]
+        if mode == "s":
+            selected["season_filter"] = None if val == "all" else (int(val) if val.isdigit() else None)
+        else:
+            selected["quality_filter"] = None if val == "all" else val.upper()
+
+        user = query.from_user
+        is_admin = bool(user and user.id in config.admin_ids)
+        photo_caption, keyboard = _build_step2_caption_and_keyboard(
+            client=client,
+            config=config,
+            data=data,
+            query_key=query_key,
+            page=1,
+            is_admin=is_admin,
+        )
+        await _edit_step2_message(query, photo_caption, keyboard)
+        try:
+            await query.answer()
+        except RPCError:
+            pass
+
+    @app.on_callback_query(filters.regex(r"^af_rst:"))
+    async def cb_af_reset_filters(client: Client, query: CallbackQuery) -> None:
+        query_key = query.data.split(":")[1]
+        if not await _check_group_requester(query, query_key):
+            return
+
+        data = AUTOFILTER_RESULTS.get(query_key)
+        if not data:
+            return await query.answer("Session expired. Please search again.", show_alert=True)
+
+        active_idx = data.get("active_idx")
+        if active_idx is None or active_idx >= len(data["grouped"]):
+            return await query.answer("Invalid selection.", show_alert=True)
+
+        selected = data["grouped"][active_idx]
+        selected["season_filter"] = None
+        selected["quality_filter"] = None
+
+        user = query.from_user
+        is_admin = bool(user and user.id in config.admin_ids)
+        photo_caption, keyboard = _build_step2_caption_and_keyboard(
+            client=client,
+            config=config,
+            data=data,
+            query_key=query_key,
+            page=1,
+            is_admin=is_admin,
+        )
+        await _edit_step2_message(query, photo_caption, keyboard)
+        try:
             await query.answer()
         except RPCError:
             pass
