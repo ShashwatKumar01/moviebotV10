@@ -191,6 +191,10 @@
         }
 
         /* AAC Browser-Compat Seek Bar inside Plyr Controls */
+        .plyr--compat-active .plyr__controls .plyr__controls__item:first-child {
+            margin-right: 0 !important;
+        }
+
         .plyr--compat-active .plyr__progress__container,
         .plyr--compat-active .plyr__time {
             display: none !important;
@@ -205,11 +209,41 @@
         }
 
         .compat-range {
+            -webkit-appearance: none;
+            appearance: none;
             width: 100%;
             height: 6px;
-            accent-color: #3b82f6;
             cursor: pointer;
             border-radius: 999px;
+            background: linear-gradient(
+                to right,
+                #3b82f6 0%,
+                #3b82f6 var(--pct, 0%),
+                rgba(255, 255, 255, 0.28) var(--pct, 0%),
+                rgba(255, 255, 255, 0.28) 100%
+            );
+            outline: none;
+        }
+
+        .compat-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #ffffff;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+            cursor: pointer;
+        }
+
+        .compat-range::-moz-range-thumb {
+            width: 14px;
+            height: 14px;
+            border: none;
+            border-radius: 50%;
+            background: #ffffff;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+            cursor: pointer;
         }
 
         .compat-time-display {
@@ -658,12 +692,15 @@
                 padding: 10px 8px 6px 8px !important;
                 gap: 2px;
             }
+            .plyr--video .plyr__controls .plyr__controls__item:first-child {
+                margin-right: 0 !important;
+            }
             .plyr--video .plyr__progress__container,
             .plyr--video .compat-progress-wrap {
                 order: -2 !important;
                 flex: 1 1 100% !important;
                 width: 100% !important;
-                margin: 0 0 6px 0 !important;
+                margin: 0 0 8px 0 !important;
                 padding: 0 4px !important;
             }
             .plyr--video .plyr__time,
@@ -676,15 +713,19 @@
                 content: "/ ";
                 opacity: 0.7;
             }
-            .plyr--video .plyr__volume,
+            .plyr--video .plyr__volume {
+                min-width: auto !important;
+                width: auto !important;
+                max-width: none !important;
+                margin-left: auto !important;
+            }
+            .plyr--video .plyr__volume input[type="range"],
+            .plyr--video .plyr__volume [data-plyr="volume"],
             .plyr--video [data-plyr="restart"],
             .plyr--video [data-plyr="pip"],
             .plyr--video [data-plyr="airplay"],
             .plyr--video [data-plyr="download"] {
                 display: none !important;
-            }
-            .plyr--video [data-plyr="fullscreen"] {
-                margin-left: auto !important;
             }
         }
     </style>
@@ -1012,71 +1053,81 @@
         }
 
         function mountCompatControls() {
-            if (compatUiMounted) return;
-            const plyrRoot = document.querySelector('.plyr');
-            const controlsEl = plyrRoot ? plyrRoot.querySelector('.plyr__controls') : null;
-            if (!plyrRoot || !controlsEl) return;
+            if (compatUiMounted) return true;
+            try {
+                const plyrRoot = document.querySelector('.plyr');
+                const controlsEl = (plyrInstance && plyrInstance.elements && plyrInstance.elements.controls)
+                    || (plyrRoot ? plyrRoot.querySelector('.plyr__controls') : null);
+                if (!plyrRoot || !controlsEl) return false;
 
-            plyrRoot.classList.add('plyr--compat-active');
+                const progressWrap = document.createElement('div');
+                progressWrap.className = 'compat-progress-wrap';
+                progressWrap.innerHTML = '<input id="compatSeekRange" class="compat-range" type="range" min="0" max="100" step="1" value="0" aria-label="Seek">';
 
-            const progressWrap = document.createElement('div');
-            progressWrap.className = 'compat-progress-wrap';
-            progressWrap.innerHTML = '<input id="compatSeekRange" class="compat-range" type="range" min="0" max="100" step="1" value="0" aria-label="Seek">';
+                const timeDisplay = document.createElement('div');
+                timeDisplay.id = 'compatTimeDisplay';
+                timeDisplay.className = 'compat-time-display';
+                timeDisplay.textContent = `00:00 / ${knownDuration > 0 ? formatPlayerTime(knownDuration) : '--:--'}`;
 
-            const timeDisplay = document.createElement('div');
-            timeDisplay.id = 'compatTimeDisplay';
-            timeDisplay.className = 'compat-time-display';
-            timeDisplay.textContent = `00:00 / ${formatPlayerTime(knownDuration)}`;
+                const origProgress = controlsEl.querySelector('.plyr__progress__container');
+                if (origProgress && origProgress.parentNode === controlsEl) {
+                    controlsEl.insertBefore(progressWrap, origProgress);
+                    controlsEl.insertBefore(timeDisplay, origProgress);
+                } else {
+                    controlsEl.appendChild(progressWrap);
+                    controlsEl.appendChild(timeDisplay);
+                }
 
-            const muteBtn = controlsEl.querySelector('[data-plyr="mute"]');
-            if (muteBtn) {
-                controlsEl.insertBefore(timeDisplay, muteBtn);
-                controlsEl.insertBefore(progressWrap, timeDisplay);
-            } else {
-                controlsEl.appendChild(progressWrap);
-                controlsEl.appendChild(timeDisplay);
+                plyrRoot.classList.add('plyr--compat-active');
+
+                const rangeEl = document.getElementById('compatSeekRange');
+                if (rangeEl) {
+                    if (knownDuration > 0) rangeEl.max = String(Math.floor(knownDuration));
+                    rangeEl.addEventListener('input', () => {
+                        isDraggingCompat = true;
+                        const t = Number(rangeEl.value || 0);
+                        const maxVal = Number(rangeEl.max) || 0;
+                        const pct = maxVal > 0 ? Math.min(100, (t / maxVal) * 100) : 0;
+                        rangeEl.style.setProperty('--pct', `${pct.toFixed(2)}%`);
+                        timeDisplay.textContent = `${formatPlayerTime(t)} / ${knownDuration > 0 ? formatPlayerTime(knownDuration) : '--:--'}`;
+                    });
+                    rangeEl.addEventListener('change', () => {
+                        const targetSec = Number(rangeEl.value || 0);
+                        isDraggingCompat = false;
+                        seekCompatTo(targetSec, true);
+                    });
+                }
+
+                const rewindBtn = controlsEl.querySelector('[data-plyr="rewind"]');
+                const ffBtn = controlsEl.querySelector('[data-plyr="fast-forward"]');
+                if (rewindBtn) {
+                    rewindBtn.addEventListener('click', (ev) => {
+                        if (!compatMode) return;
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        const mediaEl = document.getElementById('player');
+                        const cur = streamOffset + (mediaEl ? mediaEl.currentTime : 0);
+                        seekCompatTo(Math.max(0, cur - 10), true);
+                    }, true);
+                }
+                if (ffBtn) {
+                    ffBtn.addEventListener('click', (ev) => {
+                        if (!compatMode) return;
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        const mediaEl = document.getElementById('player');
+                        const cur = streamOffset + (mediaEl ? mediaEl.currentTime : 0);
+                        const cap = knownDuration > 0 ? knownDuration - 1 : cur + 10;
+                        seekCompatTo(Math.min(cap, cur + 10), true);
+                    }, true);
+                }
+
+                compatUiMounted = true;
+                return true;
+            } catch (err) {
+                console.warn('mountCompatControls error:', err);
+                return false;
             }
-
-            const rangeEl = document.getElementById('compatSeekRange');
-            if (rangeEl) {
-                if (knownDuration > 0) rangeEl.max = String(Math.floor(knownDuration));
-                rangeEl.addEventListener('input', () => {
-                    isDraggingCompat = true;
-                    const t = Number(rangeEl.value || 0);
-                    timeDisplay.textContent = `${formatPlayerTime(t)} / ${formatPlayerTime(knownDuration)}`;
-                });
-                rangeEl.addEventListener('change', () => {
-                    const targetSec = Number(rangeEl.value || 0);
-                    isDraggingCompat = false;
-                    seekCompatTo(targetSec, true);
-                });
-            }
-
-            const rewindBtn = controlsEl.querySelector('[data-plyr="rewind"]');
-            const ffBtn = controlsEl.querySelector('[data-plyr="fast-forward"]');
-            if (rewindBtn) {
-                rewindBtn.addEventListener('click', (ev) => {
-                    if (!compatMode) return;
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const mediaEl = document.getElementById('player');
-                    const cur = streamOffset + (mediaEl ? mediaEl.currentTime : 0);
-                    seekCompatTo(Math.max(0, cur - 10), true);
-                }, true);
-            }
-            if (ffBtn) {
-                ffBtn.addEventListener('click', (ev) => {
-                    if (!compatMode) return;
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const mediaEl = document.getElementById('player');
-                    const cur = streamOffset + (mediaEl ? mediaEl.currentTime : 0);
-                    const cap = knownDuration > 0 ? knownDuration - 1 : cur + 10;
-                    seekCompatTo(Math.min(cap, cur + 10), true);
-                }, true);
-            }
-
-            compatUiMounted = true;
         }
 
         function updateCompatUi() {
@@ -1089,7 +1140,11 @@
             if (knownDuration > 0 && Number(rangeEl.max) !== Math.floor(knownDuration)) {
                 rangeEl.max = String(Math.floor(knownDuration));
             }
-            rangeEl.value = String(Math.min(Number(rangeEl.max) || effectiveTime, Math.floor(effectiveTime)));
+            const maxVal = Number(rangeEl.max) || effectiveTime;
+            const clampedVal = Math.min(maxVal, Math.floor(effectiveTime));
+            rangeEl.value = String(clampedVal);
+            const pct = maxVal > 0 ? Math.min(100, (clampedVal / maxVal) * 100) : 0;
+            rangeEl.style.setProperty('--pct', `${pct.toFixed(2)}%`);
             const durText = knownDuration > 0 ? formatPlayerTime(knownDuration) : '--:--';
             timeDisplay.textContent = `${formatPlayerTime(effectiveTime)} / ${durText}`;
         }
@@ -1115,6 +1170,8 @@
 
             const shouldPlay = forcePlay || !mediaEl.paused || mediaEl.currentTime > 0;
             streamOffset = target;
+            mediaEl.muted = false;
+            mediaEl.volume = 1;
             mediaEl.querySelectorAll('source').forEach((s) => s.remove());
             mediaEl.src = target > 0.5 ? `${transcodeUrl}?t=${target.toFixed(1)}` : transcodeUrl;
             mediaEl.load();
@@ -1137,6 +1194,8 @@
             if (badge) badge.style.display = 'inline-flex';
 
             mountCompatControls();
+            mediaEl.muted = false;
+            mediaEl.volume = 1;
             mediaEl.querySelectorAll('source').forEach((s) => s.remove());
             mediaEl.src = streamOffset > 0.5 ? `${transcodeUrl}?t=${streamOffset.toFixed(1)}` : transcodeUrl;
             mediaEl.load();
@@ -1153,8 +1212,8 @@
         document.addEventListener('DOMContentLoaded', () => {
             const controls = [
                 'play-large',
-                'rewind',
                 'play',
+                'rewind',
                 'fast-forward',
                 'progress',
                 'current-time',
@@ -1254,7 +1313,7 @@
                             enableAacCompatMode(resumeAt, wasPlaying);
                         }
                     })
-                    .catch(() => {});
+                    .catch((err) => { console.warn('Codec probe error:', err); });
             }
         });
 
