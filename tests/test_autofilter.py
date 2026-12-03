@@ -421,11 +421,44 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertIn("vlc://", content)
         self.assertIn("com.mxtech.videoplayer", content)
         self.assertIn("copyStreamLink", content)
-        self.assertIn("Join Telegram @Imoviesmagic", content)
+        self.assertIn("<span>Join Telegram</span>", content)
+        self.assertNotIn("Join Telegram @Imoviesmagic", content)
         self.assertIn("webkitAudioDecodedByteCount", content)
+        self.assertIn("enableAacCompatMode", content)
         self.assertIn("openOutplayer", content)
         self.assertIn("Keyboard Shortcuts", content)
         self.assertIn("Plyr", content)
+
+    def test_media_probe_and_transcode_helpers(self):
+        from util.media_probe import (
+            build_transcode_cmd,
+            detect_mkv_audio_markers,
+            parse_ffmpeg_probe_output,
+        )
+
+        sample_stderr = (
+            "Input #0, matroska,webm, from 'http://127.0.0.1:8080/AgAD3y89967':\n"
+            "  Duration: 02:28:11.07, start: 0.000000, bitrate: 2623 kb/s\n"
+            "  Stream #0:0: Video: av1 (Main), yuv420p(tv), 1920x1080\n"
+            "  Stream #0:1(hin): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)\n"
+        )
+        parsed = parse_ffmpeg_probe_output(sample_stderr)
+        self.assertAlmostEqual(parsed["duration"], 8891.07, places=2)
+        self.assertEqual(parsed["video_codec"], "av1")
+        self.assertEqual(parsed["audio_codecs"], ["eac3"])
+        self.assertTrue(parsed["needs_aac"])
+
+        mkv_header = b"\x1a\x45\xdf\xa3...V_AV1...A_EAC3..."
+        mkv_info = detect_mkv_audio_markers(mkv_header)
+        self.assertTrue(mkv_info["needs_aac"])
+        self.assertEqual(mkv_info["video_codec"], "av1")
+
+        cmd = build_transcode_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", start_sec=120.5)
+        self.assertIn("-ss", cmd)
+        self.assertIn("120.500", cmd)
+        self.assertIn("-c:v", cmd)
+        self.assertIn("copy", cmd)
+        self.assertIn("aac", cmd)
 
     def test_channel_poster_slug_and_markup(self):
         from autofilter_bot.bot.keyboards import generate_getfile_slug

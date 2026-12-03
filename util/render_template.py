@@ -71,9 +71,11 @@ async def render_page(id: int | str, secure_hash: str, request=None) -> str:
         type_attr = f'type="{resolved_mime}"'
 
     # Fill template placeholders
+    file_token = f"{secure_hash}{str(id)}"
     html = html.replace("{{HEADING}}", heading)
     html = html.replace("{{FILE_NAME}}", file_name)
     html = html.replace("{{SRC}}", src)
+    html = html.replace("{{FILE_TOKEN}}", file_token)
     html = html.replace("{{FILE_SIZE}}", file_size)
     html = html.replace("{{MIME_TYPE}}", resolved_mime)
     html = html.replace("{{TYPE_ATTR}}", type_attr)

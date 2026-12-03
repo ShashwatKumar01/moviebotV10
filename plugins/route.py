@@ -11,6 +11,7 @@
 import asyncio
 import logging
 import mimetypes
+import os
 import re
 import secrets
 import time
@@ -21,6 +22,12 @@ from lazybot import multi_clients, work_loads, LazyPrincessBot
 from server.exceptions import FIleNotFound, InvalidHash
 from zzint import StartTime, __version__
 from util.custom_dl import ByteStreamer
+from util.media_probe import (
+    build_transcode_cmd,
+    detect_mkv_audio_markers,
+    get_ffmpeg_exe,
+    parse_ffmpeg_probe_output,
+)
 from util.range_utils import calculate_range_chunks, select_chunk_size
 from util.time_format import get_readable_time
 from util.render_template import render_page
@@ -29,6 +36,7 @@ from info import *
 
 routes = web.RouteTableDef()
 class_cache = {}
+_PROBE_CACHE: dict[int, dict] = {}
 
 
 def _extract_id_and_hash(request: web.Request) -> tuple[int, str, bool]:
@@ -96,6 +104,198 @@ async def watch_handler(request: web.Request):
     except Exception as e:
         logging.critical("watch_handler error: %s", e, exc_info=True)
         raise web.HTTPInternalServerError(text=str(e))
+
+
+def _local_source_url(request: web.Request, secure_hash: str, msg_id: int) -> str:
+    """Resolve the local loopback HTTP URL for internal FFmpeg reads without extra TLS hop."""
+    port = os.environ.get("PORT", "8080")
+    try:
+        sockname = request.transport.get_extra_info("sockname") if request.transport else None
+        if isinstance(sockname, (tuple, list)) and len(sockname) >= 2 and sockname[1]:
+            port = str(sockname[1])
+    except Exception:
+        pass
+    return f"http://127.0.0.1:{port}/{secure_hash}{msg_id}"
+
+
+async def _get_verified_streamer(msg_id: int, secure_hash: str):
+    """Select the least-loaded client, build ByteStreamer, and verify file hash."""
+    if not work_loads or not multi_clients:
+        raise web.HTTPServiceUnavailable(text="Stream clients are initializing, please retry.")
+
+    index = min(work_loads, key=work_loads.get)
+    faster_client = multi_clients[index]
+    tg_connect = class_cache.get(faster_client)
+    if tg_connect is None:
+        tg_connect = ByteStreamer(faster_client)
+        class_cache[faster_client] = tg_connect
+
+    file_id = await tg_connect.get_file_properties(msg_id)
+    if not file_id or file_id.unique_id[:6] != secure_hash:
+        logging.debug(f"Invalid hash for message with ID {msg_id}")
+        raise InvalidHash
+    return index, tg_connect, file_id
+
+
+@routes.get(r"/probe/{path:.+}")
+async def probe_handler(request: web.Request):
+    try:
+        msg_id, secure_hash, _ = _extract_id_and_hash(request)
+        if not secure_hash:
+            raise InvalidHash
+
+        index, tg_connect, file_id = await _get_verified_streamer(msg_id, secure_hash)
+        ffmpeg_exe = get_ffmpeg_exe()
+        can_transcode = bool(ffmpeg_exe)
+
+        cached = _PROBE_CACHE.get(msg_id)
+        if cached is not None:
+            return web.json_response({**cached, "can_transcode": can_transcode})
+
+        info = {"duration": None, "video_codec": "", "audio_codecs": [], "needs_aac": False}
+
+        if ffmpeg_exe:
+            source_url = _local_source_url(request, secure_hash, msg_id)
+            proc = None
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    ffmpeg_exe,
+                    "-hide_banner",
+                    "-analyzeduration",
+                    "1000000",
+                    "-probesize",
+                    "524288",
+                    "-i",
+                    source_url,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                _, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=12.0)
+                info = parse_ffmpeg_probe_output(stderr_bytes.decode("utf-8", errors="replace"))
+            except Exception as exc:
+                logging.debug("FFmpeg probe failed for %s: %s", msg_id, exc)
+                if proc and proc.returncode is None:
+                    proc.kill()
+                    try:
+                        await proc.wait()
+                    except Exception:
+                        pass
+
+        # Fallback: inspect MKV/EBML header directly if FFmpeg did not detect audio codecs
+        if not info.get("audio_codecs"):
+            header_buf = bytearray()
+            body_gen = tg_connect.yield_file(file_id, index, 0, 0, 65536, 1, 65536, msg_id=msg_id)
+            try:
+                async for chunk in body_gen:
+                    header_buf.extend(chunk)
+                    if len(header_buf) >= 65536:
+                        break
+            except Exception as exc:
+                logging.debug("Header fallback probe failed for %s: %s", msg_id, exc)
+            finally:
+                try:
+                    await body_gen.aclose()
+                except Exception:
+                    pass
+
+            if header_buf:
+                fallback_info = detect_mkv_audio_markers(bytes(header_buf))
+                if fallback_info.get("audio_codecs"):
+                    info["audio_codecs"] = fallback_info["audio_codecs"]
+                    info["needs_aac"] = fallback_info["needs_aac"]
+                if not info.get("video_codec"):
+                    info["video_codec"] = fallback_info.get("video_codec", "")
+
+        if len(_PROBE_CACHE) > 500:
+            _PROBE_CACHE.clear()
+        _PROBE_CACHE[msg_id] = info
+        return web.json_response({**info, "can_transcode": can_transcode})
+    except InvalidHash as e:
+        raise web.HTTPForbidden(text=e.message)
+    except FIleNotFound as e:
+        raise web.HTTPNotFound(text=e.message)
+    except web.HTTPException:
+        raise
+    except Exception as e:
+        logging.warning("probe_handler error: %s", e)
+        return web.json_response({"duration": None, "video_codec": "", "audio_codecs": [], "needs_aac": False, "can_transcode": False})
+
+
+@routes.get(r"/transcode/{path:.+}", allow_head=True)
+async def transcode_handler(request: web.Request):
+    proc = None
+    try:
+        msg_id, secure_hash, _ = _extract_id_and_hash(request)
+        if not secure_hash:
+            raise InvalidHash
+
+        await _get_verified_streamer(msg_id, secure_hash)
+        ffmpeg_exe = get_ffmpeg_exe()
+        if not ffmpeg_exe:
+            return web.Response(status=501, text="FFmpeg is not installed on this server.")
+
+        try:
+            start_sec = max(0.0, float(request.rel_url.query.get("t") or "0"))
+        except ValueError:
+            start_sec = 0.0
+
+        headers = {
+            "Content-Type": "video/mp4",
+            "Cache-Control": "no-store",
+            "Access-Control-Allow-Origin": "*",
+        }
+        if request.method == "HEAD":
+            return web.Response(status=200, headers=headers)
+
+        source_url = _local_source_url(request, secure_hash, msg_id)
+        cmd = build_transcode_cmd(ffmpeg_exe, source_url, start_sec=start_sec)
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        first_chunk = await asyncio.wait_for(proc.stdout.read(32768), timeout=25.0)
+        if not first_chunk:
+            err_msg = ""
+            try:
+                err_bytes = await asyncio.wait_for(proc.stderr.read(), timeout=2.0)
+                err_msg = err_bytes.decode("utf-8", errors="replace").strip()
+            except Exception:
+                pass
+            logging.error("FFmpeg transcode produced no output for %s: %s", msg_id, err_msg)
+            return web.Response(status=502, text="Audio compatibility transcode failed.")
+
+        resp = web.StreamResponse(status=200, headers=headers)
+        await resp.prepare(request)
+        await resp.write(first_chunk)
+
+        while True:
+            chunk = await proc.stdout.read(65536)
+            if not chunk:
+                break
+            await resp.write(chunk)
+
+        await resp.write_eof()
+        return resp
+    except InvalidHash as e:
+        raise web.HTTPForbidden(text=e.message)
+    except FIleNotFound as e:
+        raise web.HTTPNotFound(text=e.message)
+    except (BadStatusLine, ConnectionResetError, ConnectionError, asyncio.CancelledError):
+        return web.Response(status=499)
+    except web.HTTPException:
+        raise
+    except Exception as e:
+        logging.critical("transcode_handler error: %s", e, exc_info=True)
+        return web.Response(status=500, text=str(e))
+    finally:
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
 
 
 @routes.get(r"/{path:.+}", allow_head=True)

@@ -190,6 +190,37 @@
             max-height: 75vh;
         }
 
+        /* AAC Browser-Compat Seek Bar inside Plyr Controls */
+        .plyr--compat-active .plyr__progress__container,
+        .plyr--compat-active .plyr__time {
+            display: none !important;
+        }
+
+        .compat-progress-wrap {
+            display: flex;
+            align-items: center;
+            flex: 1 1 auto;
+            min-width: 110px;
+            margin: 0 8px;
+        }
+
+        .compat-range {
+            width: 100%;
+            height: 6px;
+            accent-color: #3b82f6;
+            cursor: pointer;
+            border-radius: 999px;
+        }
+
+        .compat-time-display {
+            font-size: 13px;
+            font-weight: 600;
+            color: #ffffff;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+            margin: 0 6px;
+        }
+
         /* Audio Player Styling */
         .audio-wrapper {
             background: var(--bg-card);
@@ -621,6 +652,40 @@
             .players-grid {
                 grid-template-columns: repeat(2, 1fr);
             }
+            /* Responsive two-row mobile Plyr controls with full-width timeline & clear timing */
+            .plyr--video .plyr__controls {
+                flex-wrap: wrap !important;
+                padding: 10px 8px 6px 8px !important;
+                gap: 2px;
+            }
+            .plyr--video .plyr__progress__container,
+            .plyr--video .compat-progress-wrap {
+                order: -2 !important;
+                flex: 1 1 100% !important;
+                width: 100% !important;
+                margin: 0 0 6px 0 !important;
+                padding: 0 4px !important;
+            }
+            .plyr--video .plyr__time,
+            .plyr--video .compat-time-display {
+                font-size: 12px !important;
+                white-space: nowrap;
+                margin: 0 4px !important;
+            }
+            .plyr--video .plyr__time--duration::before {
+                content: "/ ";
+                opacity: 0.7;
+            }
+            .plyr--video .plyr__volume,
+            .plyr--video [data-plyr="restart"],
+            .plyr--video [data-plyr="pip"],
+            .plyr--video [data-plyr="airplay"],
+            .plyr--video [data-plyr="download"] {
+                display: none !important;
+            }
+            .plyr--video [data-plyr="fullscreen"] {
+                margin-left: auto !important;
+            }
         }
     </style>
 </head>
@@ -704,6 +769,10 @@
                             <i class="fa-solid fa-shield-halved"></i>
                             <span>Direct Stream</span>
                         </span>
+                        <span id="audioCompatBadge" class="meta-tag" style="display: none; border-color: rgba(16, 185, 129, 0.45); color: #6ee7b7;">
+                            <i class="fa-solid fa-volume-high" style="color: #10b981;"></i>
+                            <span>Audio: Browser Compat (AAC)</span>
+                        </span>
                     </div>
                 </div>
             </div>
@@ -712,7 +781,7 @@
             <div style="margin-top: 1.15rem;">
                 <a href="https://t.me/imoviesmagic" target="_blank" rel="noopener noreferrer" class="action-btn" style="width: 100%; background: linear-gradient(135deg, #0088cc 0%, #229ed9 100%); color: #ffffff; box-shadow: 0 4px 14px rgba(0, 136, 204, 0.35);">
                     <i class="fa-brands fa-telegram"></i>
-                    <span>Join Telegram @Imoviesmagic</span>
+                    <span>Join Telegram</span>
                 </a>
             </div>
 
@@ -899,12 +968,35 @@
     <script src="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.polyfilled.min.js"></script>
 
     <script>
-        // Resolve raw streaming link
+        // Resolve raw streaming link & probe/transcode endpoints
         const currentUrl = window.location.href;
         const rawStreamUrl = currentUrl.replace("/watch/", "/");
+        const fileToken = "{{FILE_TOKEN}}";
+        const mediaTag = "{{TAG}}";
+        const hasValidToken = Boolean(fileToken && !fileToken.includes("{{"));
+        const probeUrl = hasValidToken ? `${window.location.origin}/probe/${fileToken}` : "";
+        const transcodeUrl = hasValidToken ? `${window.location.origin}/transcode/${fileToken}` : "";
         const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
         const fileNameLower = (document.getElementById('fileTitleDisplay')?.textContent || '').toLowerCase();
+
+        let compatMode = false;
+        let canTranscode = true;
+        let knownDuration = 0;
+        let streamOffset = 0;
+        let isDraggingCompat = false;
+        let compatUiMounted = false;
+        let plyrInstance = null;
+
+        function formatPlayerTime(totalSeconds) {
+            const sec = Math.max(0, Math.floor(totalSeconds || 0));
+            const h = Math.floor(sec / 3600);
+            const m = Math.floor((sec % 3600) / 60);
+            const s = sec % 60;
+            const mm = String(m).padStart(2, '0');
+            const ss = String(s).padStart(2, '0');
+            return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+        }
 
         function showCompatBanner(customTitle, customDesc) {
             const banner = document.getElementById('iosCompatBanner');
@@ -914,11 +1006,153 @@
             banner.classList.add('visible');
         }
 
-        // Initialize Plyr Player with full controls & custom speed options
+        function hideCompatBanner() {
+            const banner = document.getElementById('iosCompatBanner');
+            if (banner) banner.classList.remove('visible');
+        }
+
+        function mountCompatControls() {
+            if (compatUiMounted) return;
+            const plyrRoot = document.querySelector('.plyr');
+            const controlsEl = plyrRoot ? plyrRoot.querySelector('.plyr__controls') : null;
+            if (!plyrRoot || !controlsEl) return;
+
+            plyrRoot.classList.add('plyr--compat-active');
+
+            const progressWrap = document.createElement('div');
+            progressWrap.className = 'compat-progress-wrap';
+            progressWrap.innerHTML = '<input id="compatSeekRange" class="compat-range" type="range" min="0" max="100" step="1" value="0" aria-label="Seek">';
+
+            const timeDisplay = document.createElement('div');
+            timeDisplay.id = 'compatTimeDisplay';
+            timeDisplay.className = 'compat-time-display';
+            timeDisplay.textContent = `00:00 / ${formatPlayerTime(knownDuration)}`;
+
+            const muteBtn = controlsEl.querySelector('[data-plyr="mute"]');
+            if (muteBtn) {
+                controlsEl.insertBefore(timeDisplay, muteBtn);
+                controlsEl.insertBefore(progressWrap, timeDisplay);
+            } else {
+                controlsEl.appendChild(progressWrap);
+                controlsEl.appendChild(timeDisplay);
+            }
+
+            const rangeEl = document.getElementById('compatSeekRange');
+            if (rangeEl) {
+                if (knownDuration > 0) rangeEl.max = String(Math.floor(knownDuration));
+                rangeEl.addEventListener('input', () => {
+                    isDraggingCompat = true;
+                    const t = Number(rangeEl.value || 0);
+                    timeDisplay.textContent = `${formatPlayerTime(t)} / ${formatPlayerTime(knownDuration)}`;
+                });
+                rangeEl.addEventListener('change', () => {
+                    const targetSec = Number(rangeEl.value || 0);
+                    isDraggingCompat = false;
+                    seekCompatTo(targetSec, true);
+                });
+            }
+
+            const rewindBtn = controlsEl.querySelector('[data-plyr="rewind"]');
+            const ffBtn = controlsEl.querySelector('[data-plyr="fast-forward"]');
+            if (rewindBtn) {
+                rewindBtn.addEventListener('click', (ev) => {
+                    if (!compatMode) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const mediaEl = document.getElementById('player');
+                    const cur = streamOffset + (mediaEl ? mediaEl.currentTime : 0);
+                    seekCompatTo(Math.max(0, cur - 10), true);
+                }, true);
+            }
+            if (ffBtn) {
+                ffBtn.addEventListener('click', (ev) => {
+                    if (!compatMode) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const mediaEl = document.getElementById('player');
+                    const cur = streamOffset + (mediaEl ? mediaEl.currentTime : 0);
+                    const cap = knownDuration > 0 ? knownDuration - 1 : cur + 10;
+                    seekCompatTo(Math.min(cap, cur + 10), true);
+                }, true);
+            }
+
+            compatUiMounted = true;
+        }
+
+        function updateCompatUi() {
+            if (!compatMode || isDraggingCompat) return;
+            const mediaEl = document.getElementById('player');
+            const rangeEl = document.getElementById('compatSeekRange');
+            const timeDisplay = document.getElementById('compatTimeDisplay');
+            if (!mediaEl || !rangeEl || !timeDisplay) return;
+            const effectiveTime = streamOffset + (mediaEl.currentTime || 0);
+            if (knownDuration > 0 && Number(rangeEl.max) !== Math.floor(knownDuration)) {
+                rangeEl.max = String(Math.floor(knownDuration));
+            }
+            rangeEl.value = String(Math.min(Number(rangeEl.max) || effectiveTime, Math.floor(effectiveTime)));
+            const durText = knownDuration > 0 ? formatPlayerTime(knownDuration) : '--:--';
+            timeDisplay.textContent = `${formatPlayerTime(effectiveTime)} / ${durText}`;
+        }
+
+        function seekCompatTo(targetSec, forcePlay = false) {
+            const mediaEl = document.getElementById('player');
+            if (!mediaEl || !transcodeUrl) return;
+            const target = Math.max(0, targetSec);
+
+            // Fast local seek if already inside current transcoded stream buffer
+            let maxBuffered = 0;
+            try {
+                if (mediaEl.buffered && mediaEl.buffered.length > 0) {
+                    maxBuffered = mediaEl.buffered.end(mediaEl.buffered.length - 1);
+                }
+            } catch (_) {}
+
+            if (target >= streamOffset && target <= streamOffset + maxBuffered - 1) {
+                mediaEl.currentTime = target - streamOffset;
+                updateCompatUi();
+                return;
+            }
+
+            const shouldPlay = forcePlay || !mediaEl.paused || mediaEl.currentTime > 0;
+            streamOffset = target;
+            mediaEl.querySelectorAll('source').forEach((s) => s.remove());
+            mediaEl.src = target > 0.5 ? `${transcodeUrl}?t=${target.toFixed(1)}` : transcodeUrl;
+            mediaEl.load();
+            updateCompatUi();
+            if (shouldPlay) {
+                mediaEl.play().catch(() => showToast('Tap Play to resume audio stream'));
+            }
+        }
+
+        function enableAacCompatMode(startSec, autoPlay) {
+            if (compatMode || !transcodeUrl || !canTranscode) return;
+            const mediaEl = document.getElementById('player');
+            if (!mediaEl) return;
+
+            compatMode = true;
+            streamOffset = Math.max(0, startSec || 0);
+            hideCompatBanner();
+
+            const badge = document.getElementById('audioCompatBadge');
+            if (badge) badge.style.display = 'inline-flex';
+
+            mountCompatControls();
+            mediaEl.querySelectorAll('source').forEach((s) => s.remove());
+            mediaEl.src = streamOffset > 0.5 ? `${transcodeUrl}?t=${streamOffset.toFixed(1)}` : transcodeUrl;
+            mediaEl.load();
+            updateCompatUi();
+
+            if (autoPlay) {
+                mediaEl.play().catch(() => {
+                    showToast('Audio compatibility ready — tap Play');
+                });
+            }
+        }
+
+        // Initialize Plyr Player with full controls & mobile-friendly progress row
         document.addEventListener('DOMContentLoaded', () => {
             const controls = [
                 'play-large',
-                'restart',
                 'rewind',
                 'play',
                 'fast-forward',
@@ -944,6 +1178,13 @@
 
             const mediaEl = document.getElementById('player');
             if (mediaEl) {
+                mediaEl.addEventListener('loadedmetadata', () => {
+                    if (!compatMode && Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
+                        knownDuration = mediaEl.duration;
+                        updateCompatUi();
+                    }
+                });
+
                 mediaEl.addEventListener('error', () => {
                     showCompatBanner(
                         isIOS ? 'Cannot play this format in iOS Safari' : 'Browser cannot play this video codec',
@@ -953,29 +1194,38 @@
 
                 let audioChecked = false;
                 mediaEl.addEventListener('timeupdate', () => {
-                    if (audioChecked || mediaEl.currentTime < 1.5) return;
+                    if (compatMode) {
+                        updateCompatUi();
+                        return;
+                    }
+                    if (audioChecked || mediaEl.currentTime < 1.2) return;
                     audioChecked = true;
                     const noDecodedAudio =
                         (typeof mediaEl.webkitAudioDecodedByteCount === 'number' && mediaEl.webkitAudioDecodedByteCount === 0) ||
                         (mediaEl.mozHasAudio === false) ||
                         (mediaEl.audioTracks && mediaEl.audioTracks.length === 0);
                     if (noDecodedAudio) {
-                        showCompatBanner(
-                            'No Sound? Unsupported Browser Audio Codec (Dolby E-AC-3 / AC3 / DTS)',
-                            'This video uses <strong>Dolby E-AC-3 / AC3 / DTS</strong> audio which web browsers cannot decode natively. Tap <strong>Open in VLC</strong> (or <strong>MX Player</strong> / <strong>Outplayer</strong>) below for full sound!'
-                        );
+                        if (!isIOS && transcodeUrl && canTranscode) {
+                            enableAacCompatMode(mediaEl.currentTime, true);
+                        } else {
+                            showCompatBanner(
+                                'No Sound? Unsupported Browser Audio Codec (Dolby E-AC-3 / AC3 / DTS)',
+                                'This video uses <strong>Dolby E-AC-3 / AC3 / DTS</strong> audio which web browsers cannot decode natively. Tap <strong>Open in VLC</strong> (or <strong>MX Player</strong> / <strong>Outplayer</strong>) below for full sound!'
+                            );
+                        }
                     }
                 });
             }
 
             try {
-                const player = new Plyr('#player', {
+                plyrInstance = new Plyr('#player', {
                     controls: controls,
+                    displayDuration: true,
                     seekTime: 10,
                     speed: { selected: 1, options: [0.5, 0.75, 1, 1.25, 1.5, 2] },
                     keyboard: { focused: true, global: true },
                     tooltips: { controls: true, seek: true },
-                    fullscreen: { enabled: true, fallback: true, iosNative: true },
+                    fullscreen: { enabled: true, fallback: true, iosNative: false },
                     storage: { enabled: false },
                     muted: false,
                     volume: 1,
@@ -983,6 +1233,28 @@
                 });
             } catch (e) {
                 console.warn('Plyr initialization fallback to native video controls:', e);
+            }
+
+            // Background codec probe for MKV/unsupported audio auto-fix on PC & Android
+            if (mediaTag === 'video' && !isIOS && probeUrl) {
+                fetch(probeUrl)
+                    .then((res) => (res.ok ? res.json() : null))
+                    .then((info) => {
+                        if (!info) return;
+                        if (typeof info.duration === 'number' && info.duration > 0) {
+                            knownDuration = info.duration;
+                            updateCompatUi();
+                        }
+                        if (typeof info.can_transcode === 'boolean') {
+                            canTranscode = info.can_transcode;
+                        }
+                        if (info.needs_aac && canTranscode && !compatMode) {
+                            const wasPlaying = mediaEl && !mediaEl.paused && mediaEl.currentTime > 0;
+                            const resumeAt = mediaEl ? mediaEl.currentTime : 0;
+                            enableAacCompatMode(resumeAt, wasPlaying);
+                        }
+                    })
+                    .catch(() => {});
             }
         });
 
