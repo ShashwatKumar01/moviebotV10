@@ -106,6 +106,31 @@ def get_auth_targets():
         })
     return targets
 
+async def _secondary_bot_api_check_member(bot_token, chat_ref, user_id):
+    if not bot_token:
+        return None
+    try:
+        connector = aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())
+        timeout = aiohttp.ClientTimeout(total=8)
+        async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
+            url = f"https://api.telegram.org/bot{bot_token}/getChatMember"
+            async with session.get(url, params={"chat_id": str(chat_ref), "user_id": int(user_id)}) as resp:
+                data = await resp.json(content_type=None)
+                if not data.get("ok"):
+                    desc = str(data.get("description") or "").lower()
+                    if "user not found" in desc or "participant" in desc:
+                        return "left"
+                    return None
+                status = str((data.get("result") or {}).get("status") or "").lower()
+                if status in ("creator", "administrator", "member", "restricted"):
+                    return "active"
+                if status in ("left", "kicked"):
+                    return "left"
+    except Exception:
+        pass
+    return None
+
+
 async def is_subscribed_to_channel(bot, user_id, target):
     ref = target.get("ref")
     if ref is None:
@@ -121,55 +146,63 @@ async def is_subscribed_to_channel(bot, user_id, target):
         except Exception:
             pass
 
+    async def _purge_sec_req():
+        if chat_id:
+            _SECONDARY_JOIN_REQUESTS.get(int(user_id), {}).pop(int(chat_id), None)
+            try:
+                await db.req.delete_many({
+                    "$or": [
+                        {"id": int(user_id), "chat_id": int(chat_id)},
+                        {"user_id": int(user_id), "chat_id": int(chat_id)},
+                    ]
+                })
+            except Exception:
+                pass
+
     # 1. Direct membership check via Pyrogram
+    pyrogram_error = False
     try:
         user = await bot.get_chat_member(ref, user_id)
         if user.status not in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
-            # User is an active member in channel: purge consumed join request
-            # so that if they leave later, they must re-join
-            if chat_id:
-                _SECONDARY_JOIN_REQUESTS.get(int(user_id), {}).pop(int(chat_id), None)
-                try:
-                    await db.req.delete_many({
-                        "$or": [
-                            {"id": int(user_id), "chat_id": int(chat_id)},
-                            {"user_id": int(user_id), "chat_id": int(chat_id)},
-                        ]
-                    })
-                except Exception:
-                    pass
+            await _purge_sec_req()
             return True
         if user.status in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
-            # User explicitly left the channel or was banned: purge stale join request
-            if chat_id:
-                _SECONDARY_JOIN_REQUESTS.get(int(user_id), {}).pop(int(chat_id), None)
-                try:
-                    await db.req.delete_many({
-                        "$or": [
-                            {"id": int(user_id), "chat_id": int(chat_id)},
-                            {"user_id": int(user_id), "chat_id": int(chat_id)},
-                        ]
-                    })
-                except Exception:
-                    pass
+            await _purge_sec_req()
             return False
     except UserNotParticipant:
         pass
-    except ChatAdminRequired:
-        logger.warning(f"Bot is not admin in Auth Channel {ref}! Checking partner client...")
+    except Exception as exc:
+        pyrogram_error = True
+        logger.warning(f"Secondary get_chat_member fallback for {user_id} in {ref}: {exc}")
         try:
             from utils import temp
             p_app = getattr(temp, "PRIMARY_APP", None)
             if p_app and getattr(p_app, "is_connected", False):
                 u_p = await p_app.get_chat_member(ref, user_id)
                 if u_p.status not in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
+                    await _purge_sec_req()
                     return True
                 if u_p.status in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
+                    await _purge_sec_req()
                     return False
+                pyrogram_error = False
+        except UserNotParticipant:
+            pyrogram_error = False
         except Exception:
             pass
-    except Exception as exc:
-        logger.warning(f"Error checking chat member for {user_id} in {ref}: {exc}")
+
+    if pyrogram_error:
+        tokens = [
+            getattr(bot, "bot_token", None) or BOT_TOKEN,
+            os.environ.get("PRIMARY_BOT_TOKEN", ""),
+        ]
+        for tok in tokens:
+            res = await _secondary_bot_api_check_member(str(tok or "").strip(), ref, user_id)
+            if res == "active":
+                await _purge_sec_req()
+                return True
+            if res == "left":
+                break
 
     # 2. Check if pending join request exists
     if chat_id:

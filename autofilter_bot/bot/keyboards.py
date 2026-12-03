@@ -411,9 +411,11 @@ def build_admin_alert_keyboard(
 
 def generate_getfile_slug(title: str, season_number: int | None = None) -> str:
     clean = re.sub(r"[^A-Za-z0-9]+", "-", title.strip()).strip("-") or "movie"
-    if season_number:
-        clean = f"{clean}-S{season_number:02d}"
-    return clean
+    suffix = f"-S{season_number:02d}" if season_number else ""
+    max_len = 56 - len(suffix)
+    if len(clean) > max_len:
+        clean = clean[:max_len].rstrip("-") or "movie"
+    return f"{clean}{suffix}"
 
 
 def build_screenshot_1_keyboard(
@@ -432,11 +434,11 @@ def build_screenshot_1_keyboard(
     """
     clean_bot = (bot_username or "").strip().lstrip("@")
     slug = generate_getfile_slug(query, season_number)
-    get_files_url = f"https://t.me/{clean_bot}?start=getfile-{slug}"
 
-    rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton("📩 Click to get Files 📩", url=get_files_url)]
-    ]
+    rows: list[list[InlineKeyboardButton]] = []
+    if clean_bot:
+        get_files_url = f"https://t.me/{clean_bot}?start=getfile-{slug}"
+        rows.append([InlineKeyboardButton("📩 Click to get Files 📩", url=get_files_url)])
 
     row2: list[InlineKeyboardButton] = []
     channel_url = updates_channel_link or "https://t.me/imoviesmagic"

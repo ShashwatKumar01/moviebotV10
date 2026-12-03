@@ -33,6 +33,7 @@ from pyrogram.errors import (
 
 from ..config import Config
 from ..core.database import Database
+from ..core.tmdb import create_http_session
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,32 @@ async def get_chat_id_for_target(client: Client, target: dict[str, Any]) -> int 
     return None
 
 
+async def _bot_api_check_member(bot_token: str, chat_ref: int | str, user_id: int) -> str | None:
+    """Fallback membership check via Telegram Bot API HTTP (works even with empty Pyrogram peer cache).
+    Returns 'active', 'left', or None if unavailable.
+    """
+    if not bot_token:
+        return None
+    try:
+        async with create_http_session() as session:
+            url = f"https://api.telegram.org/bot{bot_token}/getChatMember"
+            async with session.get(url, params={"chat_id": str(chat_ref), "user_id": int(user_id)}) as resp:
+                data = await resp.json(content_type=None)
+                if not data.get("ok"):
+                    desc = str(data.get("description") or "").lower()
+                    if "user not found" in desc or "participant" in desc:
+                        return "left"
+                    return None
+                status = str((data.get("result") or {}).get("status") or "").lower()
+                if status in ("creator", "administrator", "member", "restricted"):
+                    return "active"
+                if status in ("left", "kicked"):
+                    return "left"
+    except Exception:
+        pass
+    return None
+
+
 async def is_subscribed_to_target(
     client: Client,
     user_id: int,
@@ -186,21 +213,20 @@ async def is_subscribed_to_target(
             except Exception:
                 pass
 
+    pyrogram_error = False
     try:
         m = await client.get_chat_member(chat_ref, user_id)
         if m.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
-            # User is an active member in channel: purge consumed join request
-            # so that if they leave later, they must re-join
             await _purge_consumed_req()
             return True
         if m.status in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
-            # User explicitly left or is banned: purge stale join request
             await _purge_consumed_req()
             return False
     except UserNotParticipant:
         pass
-    except ChatAdminRequired:
-        logger.warning("Primary Bot is not admin in Auth Channel %s; trying secondary bot...", chat_ref)
+    except Exception as exc:
+        pyrogram_error = True
+        logger.warning("Primary Bot get_chat_member fallback for %s (%s): %s", chat_ref, user_id, exc)
         try:
             from lazybot import LazyPrincessBot
             if LazyPrincessBot and getattr(LazyPrincessBot, "is_connected", False):
@@ -211,11 +237,24 @@ async def is_subscribed_to_target(
                 if m.status in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
                     await _purge_consumed_req()
                     return False
+                pyrogram_error = False
+        except UserNotParticipant:
+            pyrogram_error = False
         except Exception:
             pass
-        return False
-    except Exception:
-        pass
+
+    if pyrogram_error:
+        tokens = [
+            getattr(client, "bot_token", "") or os.getenv("PRIMARY_BOT_TOKEN", ""),
+            os.getenv("BOT_TOKEN", ""),
+        ]
+        for tok in tokens:
+            res = await _bot_api_check_member(str(tok).strip(), chat_ref, uid_int)
+            if res == "active":
+                await _purge_consumed_req()
+                return True
+            if res == "left":
+                break
 
     # Not joined yet: check if user has an active pending join request within 5 minutes
     if cid_int and await has_join_request(uid_int, cid_int, db, max_age_seconds=300):

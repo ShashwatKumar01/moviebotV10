@@ -708,6 +708,14 @@
                 </div>
             </div>
 
+            <!-- Telegram Join CTA (above Copy Stream URL) -->
+            <div style="margin-top: 1.15rem;">
+                <a href="https://t.me/imoviesmagic" target="_blank" rel="noopener noreferrer" class="action-btn" style="width: 100%; background: linear-gradient(135deg, #0088cc 0%, #229ed9 100%); color: #ffffff; box-shadow: 0 4px 14px rgba(0, 136, 204, 0.35);">
+                    <i class="fa-brands fa-telegram"></i>
+                    <span>Join Telegram @Imoviesmagic</span>
+                </a>
+            </div>
+
             <!-- Action Buttons -->
             <div class="action-row">
                 <button class="action-btn action-btn-primary" onclick="copyStreamLink()">
@@ -942,6 +950,22 @@
                         'This file uses a container/codec (like <strong>MKV / HEVC / AC3</strong>) not supported by your browser. Tap <strong>Open in VLC</strong> (or <strong>Outplayer</strong> / <strong>MX Player</strong>) below, or download the file.'
                     );
                 }, true);
+
+                let audioChecked = false;
+                mediaEl.addEventListener('timeupdate', () => {
+                    if (audioChecked || mediaEl.currentTime < 1.5) return;
+                    audioChecked = true;
+                    const noDecodedAudio =
+                        (typeof mediaEl.webkitAudioDecodedByteCount === 'number' && mediaEl.webkitAudioDecodedByteCount === 0) ||
+                        (mediaEl.mozHasAudio === false) ||
+                        (mediaEl.audioTracks && mediaEl.audioTracks.length === 0);
+                    if (noDecodedAudio) {
+                        showCompatBanner(
+                            'No Sound? Unsupported Browser Audio Codec (Dolby E-AC-3 / AC3 / DTS)',
+                            'This video uses <strong>Dolby E-AC-3 / AC3 / DTS</strong> audio which web browsers cannot decode natively. Tap <strong>Open in VLC</strong> (or <strong>MX Player</strong> / <strong>Outplayer</strong>) below for full sound!'
+                        );
+                    }
+                });
             }
 
             try {
@@ -952,6 +976,9 @@
                     keyboard: { focused: true, global: true },
                     tooltips: { controls: true, seek: true },
                     fullscreen: { enabled: true, fallback: true, iosNative: true },
+                    storage: { enabled: false },
+                    muted: false,
+                    volume: 1,
                     urls: { download: rawStreamUrl }
                 });
             } catch (e) {

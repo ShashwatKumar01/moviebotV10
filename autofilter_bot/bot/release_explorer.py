@@ -513,8 +513,6 @@ def register_release_explorer(app: Client, config: Config, db: Database) -> None
         media_id = parts[2]
         back_page = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
 
-        await query.answer("Posting release to channel...")
-
         async with create_http_session() as session:
             meta = await fetch_details_by_id(session, config.tmdb_api_key or "", media_type, media_id)
 

@@ -154,8 +154,6 @@ def register_channel_watcher(app: Client, config: Config, db: Database) -> None:
         media_type = parts[1]
         tmdb_id = parts[2]
 
-        await query.answer("Fetching full details & posting...")
-
         async with create_http_session() as session:
             meta = await fetch_details_by_id(session, config.tmdb_api_key, media_type, tmdb_id)
 

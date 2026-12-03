@@ -1589,7 +1589,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 return
             else:
                 # Create the inline keyboard button with callback_data
-                button = InlineKeyboardButton('▶ Gen Stream / Download Link', callback_data=f'generate_stream_link:{file_id}')
+                button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
                 # Create the inline keyboard markup with the button
                 keyboard = InlineKeyboardMarkup([[button]])
                 lazy_file = await client.send_cached_media(
@@ -1667,7 +1667,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         except Exception:
             pass
         # Create the inline keyboard button with callback_data
-        button = InlineKeyboardButton('▶ Gen Stream / Download Link', callback_data=f'generate_stream_link:{file_id}')
+        button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
         # Create the inline keyboard markup with the button
         keyboard = InlineKeyboardMarkup([[button]])
         try:
@@ -1890,7 +1890,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
             fileName = quote_plus(raw_name)
             base_url = URL if URL.endswith("/") else f"{URL}/"
             lazy_stream = f"{base_url}watch/{str(log_msg.id)}/{fileName}?hash={get_hash(log_msg)}"
-            lazy_download = f"{base_url}{str(log_msg.id)}/{fileName}?hash={get_hash(log_msg)}"
 
             xo = await query.message.reply_text(f'🔐')
             await asyncio.sleep(1)
@@ -1900,17 +1899,15 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 text=f"•• ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ ꜰᴏʀ ɪᴅ #{user_id} \n•• ᴜꜱᴇʀɴᴀᴍᴇ : {username} \n\n•• ᖴᎥᒪᗴ Nᗩᗰᗴ : {fileName}",
                 quote=True,
                 disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("web Download", url=lazy_download),  # we download Link
-                                                    InlineKeyboardButton('▶Stream online', url=lazy_stream)]])  # web stream Link
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('▶ Stream Online', url=lazy_stream)]])
             )
             share_file_url = f"https://t.me/share/url?url=https://t.me/{temp.U_NAME}?start=files_{file_id}&text=Download%20File"
             await query.message.reply_text(
-                text="•• ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ ☠︎⚔",
+                text="•• ꜱᴛʀᴇᴀᴍ ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ 🎬",
                 quote=True,
                 disable_web_page_preview=True,
                 reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("web Download", url=lazy_download),
-                     InlineKeyboardButton('▶Stream online', url=lazy_stream)],
+                    [InlineKeyboardButton('▶ Stream Online', url=lazy_stream)],
                     [InlineKeyboardButton("↗️ Share File", url=share_file_url)]
                 ])
             )

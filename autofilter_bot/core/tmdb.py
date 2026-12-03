@@ -222,7 +222,10 @@ def format_screenshot_1_caption(meta: MediaMeta) -> str:
     dur_str = meta.duration if meta.duration else "N/A"
     line5 = f"⏳ DURATION : {dur_str}"
 
-    return f"{line1}\n{line2}\n{line3}\n{line4}\n{line5}"
+    caption = f"{line1}\n{line2}\n{line3}\n{line4}\n{line5}"
+    if len(caption) > _CAPTION_LIMIT:
+        caption = caption[: _CAPTION_LIMIT - 1].rstrip() + "…"
+    return caption
 
 
 def format_screenshot_2_caption(meta: MediaMeta) -> str:

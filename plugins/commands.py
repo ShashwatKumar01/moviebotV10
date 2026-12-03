@@ -163,7 +163,7 @@ async def start(client, message):
                     reply_markup=InlineKeyboardMarkup(
                         [
                             [
-                                InlineKeyboardButton('▶ Gen Stream / Download Link', callback_data=f'generate_stream_link:{file_id}'),
+                                InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}'),
                             ],
                             [
                                 InlineKeyboardButton('📌 ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇꜱ ᴄʜᴀɴɴᴇʟ 📌', url=f'https://t.me/imoviesmagic')
@@ -291,7 +291,7 @@ async def start(client, message):
                 reply_markup=InlineKeyboardMarkup(
             [
              [
-              InlineKeyboardButton('▶ Gen Stream / Download Link', callback_data=f'generate_stream_link:{file_id}'),
+              InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}'),
              ],
              [
               InlineKeyboardButton('↗️ Share File', url=f'https://t.me/share/url?url=https%3A%2F%2Ft.me%2F{str(temp.U_NAME or "").strip().lstrip("@")}%3Fstart%3Dfiles_{file_id}&text=Download%20File'),
@@ -333,7 +333,7 @@ async def start(client, message):
         pre, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
         try:
             # Create the inline keyboard button with callback_data
-            button = InlineKeyboardButton('▶ Gen Stream / Download Link', callback_data=f'generate_stream_link:{file_id}')
+            button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
             # Create the inline keyboard markup with the button
             keyboard = InlineKeyboardMarkup([[button]])
             msg = await client.send_cached_media(
@@ -364,7 +364,7 @@ async def start(client, message):
     size = get_size(files.file_size)
     f_caption = format_file_caption(title, size, files.caption)
 
-    button = InlineKeyboardButton('▶ Gen Stream / Download Link', callback_data=f'generate_stream_link:{file_id}')
+    button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
     # Create the inline keyboard markup with the button
     keyboard = InlineKeyboardMarkup([[button]])
     lazy_file = await client.send_cached_media(

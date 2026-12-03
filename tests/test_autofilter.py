@@ -421,8 +421,24 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertIn("vlc://", content)
         self.assertIn("com.mxtech.videoplayer", content)
         self.assertIn("copyStreamLink", content)
+        self.assertIn("Join Telegram @Imoviesmagic", content)
+        self.assertIn("webkitAudioDecodedByteCount", content)
+        self.assertIn("openOutplayer", content)
         self.assertIn("Keyboard Shortcuts", content)
         self.assertIn("Plyr", content)
+
+    def test_channel_poster_slug_and_markup(self):
+        from autofilter_bot.bot.keyboards import generate_getfile_slug
+        from autofilter_bot.bot.channel_poster import _markup_to_botapi_dict
+
+        long_slug = generate_getfile_slug("A" * 100, season_number=5)
+        self.assertLessEqual(len(f"getfile-{long_slug}"), 64)
+        self.assertTrue(long_slug.endswith("-S05"))
+
+        mk = MockMarkup([[MockButton("Click", url="https://t.me/imoviesmagic"), MockButton("CB", callback_data="x")]])
+        botapi = _markup_to_botapi_dict(mk)
+        self.assertEqual(botapi["inline_keyboard"][0][0]["url"], "https://t.me/imoviesmagic")
+        self.assertEqual(botapi["inline_keyboard"][0][1]["callback_data"], "x")
 
     def test_dl_template_branding_removed(self):
         root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
