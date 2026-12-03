@@ -434,10 +434,9 @@ async def render_selected_title(
             share_url=share_url,
         )
 
-    photo = meta.poster_url or config.default_thumbnail_path
-    chat_id = query.message.chat.id
+    poster_http_url = meta.poster_url.strip() if (meta and meta.poster_url and meta.poster_url.startswith(("http://", "https://"))) else ""
 
-    # If the current message is already a photo message (e.g. Refresh tapped), update in-place without vanishing
+    # Update the original query message in-place (both Group & PM) instead of deleting & sending a new message at bottom
     if getattr(query.message, "photo", None):
         try:
             await query.message.edit_caption(caption=photo_caption, reply_markup=keyboard)
@@ -445,49 +444,46 @@ async def render_selected_title(
         except RPCError:
             pass
 
-    reply_to_id = data.get("reply_to_id") or getattr(query.message, "reply_to_message_id", None)
-    rendered = False
-    if photo and (photo.startswith("http") or os.path.exists(photo)):
-        try:
-            try:
-                sent = await client.send_photo(
-                    chat_id,
-                    photo=photo,
-                    caption=photo_caption,
-                    reply_markup=keyboard,
-                    reply_to_message_id=reply_to_id,
-                )
-            except RPCError:
-                sent = await client.send_photo(chat_id, photo=photo, caption=photo_caption, reply_markup=keyboard)
-            rendered = True
-            try:
-                await query.message.delete()
-            except RPCError:
-                pass
-            if config.auto_delete_seconds > 0:
-                asyncio.create_task(
-                    _auto_delete_message(client, sent.chat.id, sent.id, config.auto_delete_seconds)
-                )
-        except Exception as exc:
-            logger.warning("Error sending photo for Step 2 (%s), falling back to text: %s", photo, exc)
+    step2_text = f"[\u2060]({poster_http_url}){photo_caption}" if poster_http_url else photo_caption
+    if len(step2_text) > 4090:
+        step2_text = step2_text[:4087] + "..."
 
-    if not rendered:
-        # Fallback to text edit or send
+    try:
+        await query.message.edit_text(
+            text=step2_text,
+            reply_markup=keyboard,
+            disable_web_page_preview=not bool(poster_http_url),
+        )
+        return
+    except RPCError as exc:
+        if "MESSAGE_NOT_MODIFIED" in str(exc).upper():
+            return
+        logger.warning("In-place edit_text failed for Step 2, falling back to send_message: %s", exc)
+
+    reply_to_id = data.get("reply_to_id") or getattr(query.message, "reply_to_message_id", None)
+    chat_id = query.message.chat.id
+    try:
         try:
-            await query.message.edit_text(photo_caption, reply_markup=keyboard)
-        except Exception:
-            try:
-                try:
-                    await client.send_message(
-                        chat_id,
-                        text=photo_caption,
-                        reply_markup=keyboard,
-                        reply_to_message_id=reply_to_id,
-                    )
-                except RPCError:
-                    await client.send_message(chat_id, text=photo_caption, reply_markup=keyboard)
-            except Exception as exc:
-                logger.error("Failed to render Step 2 even with text: %s", exc)
+            sent = await client.send_message(
+                chat_id,
+                text=step2_text,
+                reply_markup=keyboard,
+                disable_web_page_preview=not bool(poster_http_url),
+                reply_to_message_id=reply_to_id,
+            )
+        except RPCError:
+            sent = await client.send_message(
+                chat_id,
+                text=step2_text,
+                reply_markup=keyboard,
+                disable_web_page_preview=not bool(poster_http_url),
+            )
+        if config.auto_delete_seconds > 0:
+            asyncio.create_task(
+                _auto_delete_message(client, sent.chat.id, sent.id, config.auto_delete_seconds)
+            )
+    except Exception as exc:
+        logger.error("Failed to render Step 2 even with fallback send_message: %s", exc)
 
 
 def _build_step2_caption_and_keyboard(
@@ -550,6 +546,7 @@ def _build_step2_caption_and_keyboard(
         active_season=season_filter,
         active_quality=quality_filter,
     )
+    poster_http_url = meta.poster_url.strip() if (meta and meta.poster_url and meta.poster_url.startswith(("http://", "https://"))) else ""
     photo_caption = caption if len(caption) <= 1020 else (caption[:1017] + "...")
 
     file_bot = (config.file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
@@ -571,12 +568,25 @@ def _build_step2_caption_and_keyboard(
     return photo_caption, keyboard
 
 
-async def _edit_step2_message(query: CallbackQuery, caption: str, keyboard) -> None:
+async def _edit_step2_message(query: CallbackQuery, caption: str, keyboard, data: dict[str, Any] | None = None) -> None:
+    poster_url = ""
+    if data:
+        idx = data.get("active_idx")
+        if idx is not None and 0 <= idx < len(data.get("grouped") or []):
+            meta = data["grouped"][idx].get("meta")
+            raw_poster = getattr(meta, "poster_url", None) if meta else None
+            if raw_poster and str(raw_poster).startswith(("http://", "https://")):
+                poster_url = str(raw_poster).strip()
     try:
         if getattr(query.message, "photo", None):
             await query.message.edit_caption(caption=caption, reply_markup=keyboard)
         else:
-            await query.message.edit_text(text=caption, reply_markup=keyboard)
+            step2_text = f"[\u2060]({poster_url}){caption}" if poster_url else caption
+            await query.message.edit_text(
+                text=step2_text,
+                reply_markup=keyboard,
+                disable_web_page_preview=not bool(poster_url),
+            )
     except RPCError:
         pass
 
@@ -753,7 +763,11 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
                         _auto_delete_message(client, sent.chat.id, sent.id, config.auto_delete_seconds)
                     )
             else:
-                await query.message.edit_text(text=text, reply_markup=keyboard)
+                await query.message.edit_text(
+                    text=text,
+                    reply_markup=keyboard,
+                    disable_web_page_preview=True,
+                )
         except RPCError as exc:
             logger.warning("Error in back to titles: %s", exc)
 
@@ -787,7 +801,7 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             page=page,
             is_admin=is_admin,
         )
-        await _edit_step2_message(query, photo_caption, keyboard)
+        await _edit_step2_message(query, photo_caption, keyboard, data=data)
         try:
             await query.answer()
         except RPCError:
@@ -869,7 +883,7 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             page=1,
             is_admin=is_admin,
         )
-        await _edit_step2_message(query, photo_caption, keyboard)
+        await _edit_step2_message(query, photo_caption, keyboard, data=data)
         try:
             await query.answer()
         except RPCError:
@@ -903,7 +917,7 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             page=1,
             is_admin=is_admin,
         )
-        await _edit_step2_message(query, photo_caption, keyboard)
+        await _edit_step2_message(query, photo_caption, keyboard, data=data)
         try:
             await query.answer()
         except RPCError:

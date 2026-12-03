@@ -310,6 +310,67 @@ class TestAutoFilterCore(unittest.TestCase):
         qk = build_quality_picker_keyboard(["720P", "1080P"], "q1", active_quality="1080P")
         self.assertIn("✅ 1080P", [b.text for r in qk.inline_keyboard for b in r])
 
+    def test_step2_edits_query_message_inplace(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from autofilter_bot.bot.autofilter import AUTOFILTER_RESULTS, render_selected_title
+
+        def run_sync(coro):
+            try:
+                while True:
+                    coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        meta = MediaMeta(id=1, title="Panchayat", year="2026", overview="Comedy", poster_url="https://image.tmdb.org/t/p/w500/p.jpg")
+        AUTOFILTER_RESULTS["qk_inplace"] = {
+            "grouped": [{
+                "title": "Panchayat",
+                "year": "2026",
+                "season": 5,
+                "is_tv": True,
+                "files": [{"_id": "id1", "file_name": "Panchayat.S05E01.1080p.mkv", "file_size": 2_000_000_000}],
+                "meta": meta,
+            }],
+            "query": "Panchayat",
+            "title_page": 1,
+            "active_idx": None,
+            "user_id": 111,
+            "reply_to_id": 10,
+        }
+        client = MagicMock()
+        client.me = SimpleNamespace(username="IMDBReview_bot")
+        client.send_photo = AsyncMock()
+        client.send_message = AsyncMock()
+
+        query = MagicMock()
+        query.from_user = SimpleNamespace(id=111, username="u", first_name="U")
+        query.answer = AsyncMock()
+        query.message = MagicMock()
+        query.message.photo = None
+        query.message.chat = MagicMock(id=-1001, type=mock_enums.ChatType.SUPERGROUP)
+        query.message.edit_text = AsyncMock()
+        query.message.delete = AsyncMock()
+
+        cfg = SimpleNamespace(
+            tmdb_api_key="",
+            file_bot_username="iMoviesMagic_Bot",
+            admin_ids=[],
+            auth_channels=[],
+            default_thumbnail_path="",
+            auto_delete_seconds=0,
+        )
+        db = MagicMock()
+        db.save_user = AsyncMock()
+
+        run_sync(render_selected_title(client, query, "qk_inplace", 0, cfg, db))
+        query.message.edit_text.assert_awaited_once()
+        client.send_photo.assert_not_awaited()
+        query.message.delete.assert_not_awaited()
+        AUTOFILTER_RESULTS.pop("qk_inplace", None)
+
     def test_ordered_phrase_regex_search(self):
         query = "Love always"
         words = [re.escape(w) for w in query.split() if w]
