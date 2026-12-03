@@ -454,8 +454,11 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertEqual(mkv_info["video_codec"], "av1")
 
         cmd = build_transcode_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", start_sec=120.5)
+        self.assertIn("-noaccurate_seek", cmd)
         self.assertIn("-ss", cmd)
         self.assertIn("120.500", cmd)
+        self.assertIn("-copyts", cmd)
+        self.assertIn("-start_at_zero", cmd)
         self.assertIn("-c:v", cmd)
         self.assertIn("copy", cmd)
         self.assertIn("aac", cmd)

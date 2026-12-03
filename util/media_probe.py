@@ -82,10 +82,13 @@ def detect_mkv_audio_markers(header_bytes: bytes) -> dict[str, Any]:
 
 
 def build_transcode_cmd(ffmpeg_exe: str, source_url: str, start_sec: float = 0.0) -> list[str]:
-    """Build FFmpeg CLI arguments that copy video untouched and transcode audio to stereo AAC fMP4."""
+    """Build FFmpeg CLI arguments that copy video untouched and transcode audio to stereo AAC fMP4.
+    Uses `-noaccurate_seek` + `-copyts` + `-start_at_zero` when seeking so copied video keyframes
+    and transcoded audio stay tightly synchronized without multi-second lip-sync drift.
+    """
     cmd = [ffmpeg_exe, "-hide_banner", "-loglevel", "error"]
     if start_sec and start_sec > 0.5:
-        cmd.extend(["-ss", f"{start_sec:.3f}"])
+        cmd.extend(["-noaccurate_seek", "-ss", f"{start_sec:.3f}"])
     cmd.extend([
         "-i",
         source_url,
@@ -101,6 +104,8 @@ def build_transcode_cmd(ffmpeg_exe: str, source_url: str, start_sec: float = 0.0
         "2",
         "-b:a",
         "192k",
+        "-copyts",
+        "-start_at_zero",
         "-avoid_negative_ts",
         "make_zero",
         "-movflags",

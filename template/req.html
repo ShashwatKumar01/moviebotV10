@@ -1169,12 +1169,14 @@
             }
 
             const shouldPlay = forcePlay || !mediaEl.paused || mediaEl.currentTime > 0;
+            const prevRate = mediaEl.playbackRate || 1;
             streamOffset = target;
             mediaEl.muted = false;
             mediaEl.volume = 1;
             mediaEl.querySelectorAll('source').forEach((s) => s.remove());
             mediaEl.src = target > 0.5 ? `${transcodeUrl}?t=${target.toFixed(1)}` : transcodeUrl;
             mediaEl.load();
+            if (prevRate !== 1) mediaEl.playbackRate = prevRate;
             updateCompatUi();
             if (shouldPlay) {
                 mediaEl.play().catch(() => showToast('Tap Play to resume audio stream'));
