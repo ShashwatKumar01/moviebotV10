@@ -808,7 +808,14 @@ class TestAutoFilterCore(unittest.TestCase):
             ping_task=MagicMock(done=MagicMock(return_value=False)),
             recv_task=MagicMock(done=MagicMock(return_value=False)),
         )
+        c3.updates_watchdog_task = MagicMock(done=MagicMock(return_value=False))
+        c3.dispatcher = MagicMock(handler_worker_tasks=[MagicMock(done=MagicMock(return_value=False))])
         self.assertTrue(is_session_healthy(c3))
+
+        # Dead updates_watchdog_task -> unhealthy
+        c4 = MagicMock(is_connected=True, session=c3.session, dispatcher=c3.dispatcher)
+        c4.updates_watchdog_task = MagicMock(done=MagicMock(return_value=True))
+        self.assertFalse(is_session_healthy(c4))
 
 
 
