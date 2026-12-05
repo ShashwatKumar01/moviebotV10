@@ -110,6 +110,9 @@ async def process_search_query(
     raw_query: str,
     config: Config,
     db: Database,
+    *,
+    allow_subtitle_fallback: bool = False,
+    target_year: str | None = None,
 ) -> None:
     """Core search execution engine used by PM text, group queries, and /start getfile- links."""
     user = message.from_user
@@ -161,11 +164,13 @@ async def process_search_query(
     except RPCError:
         pass
 
-    # 1. Search MongoDB files (exact match first, falling back to subtitle-trimmed main title)
+    # 1. Search MongoDB files (exact match first; subtitle trimming enabled only for deep-links or explicit ':'/'-')
     files, matched_query = await db.search_files_with_fallback(
         query_text,
         raw_query=raw_query.strip(),
         max_results=200,
+        allow_subtitle_fallback=allow_subtitle_fallback,
+        target_year=target_year,
     )
 
     if not files:
@@ -703,7 +708,10 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             match = re.search(r"\*\*(.+?)\*\*", msg_text)
             extracted_title = match.group(1).strip() if match else ""
             if extracted_title:
-                files, matched_title = await db.search_files_with_fallback(extracted_title)
+                files, matched_title = await db.search_files_with_fallback(
+                    extracted_title,
+                    allow_subtitle_fallback=True,
+                )
                 if files:
                     grouped_list = group_files_by_title(files, matched_title)
                     reply_msg = getattr(query.message, "reply_to_message", None)

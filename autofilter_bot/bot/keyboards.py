@@ -511,9 +511,16 @@ def build_admin_alert_keyboard(
 # 3. Channel Post Keyboards (Screenshot 1 & 2)
 # ==========================================
 
-def generate_getfile_slug(title: str, season_number: int | None = None) -> str:
+def generate_getfile_slug(
+    title: str,
+    season_number: int | None = None,
+    year: str | int | None = None,
+) -> str:
     clean = re.sub(r"[^A-Za-z0-9]+", "-", title.strip()).strip("-") or "movie"
     suffix = f"-S{season_number:02d}" if season_number else ""
+    year_str = str(year).strip() if year is not None else ""
+    if len(year_str) == 4 and year_str.isdigit():
+        suffix += f"--{year_str}"
     max_len = 56 - len(suffix)
     if len(clean) > max_len:
         clean = clean[:max_len].rstrip("-") or "movie"
@@ -528,6 +535,7 @@ def build_screenshot_1_keyboard(
     group_2_url: str | None = None,
     season_number: int | None = None,
     trailer_url: str | None = None,
+    year: str | int | None = None,
 ) -> InlineKeyboardMarkup:
     """Exact 4-button keyboard for Updates Channel:
     Row 1: [📩 Click to get Files 📩] -> deep link to Primary Bot
@@ -535,7 +543,7 @@ def build_screenshot_1_keyboard(
     Row 3: [▶️ Watch Trailer]
     """
     clean_bot = (bot_username or "").strip().lstrip("@")
-    slug = generate_getfile_slug(query, season_number)
+    slug = generate_getfile_slug(query, season_number, year=year)
 
     rows: list[list[InlineKeyboardButton]] = []
     if clean_bot:

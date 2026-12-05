@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pyrogram import Client, filters
 from pyrogram.enums import ChatType
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
@@ -55,7 +56,12 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
                             meta = await fetch_details_by_id(session, config.tmdb_api_key, media_type, media_id)
 
                         if meta:
-                            files, _ = await db.search_files_with_fallback(meta.title, max_results=50)
+                            files, _ = await db.search_files_with_fallback(
+                                meta.title,
+                                max_results=50,
+                                allow_subtitle_fallback=True,
+                                target_year=meta.year,
+                            )
                             is_admin = bool(user and user.id in config.admin_ids)
                             bot_username = getattr(getattr(client, "me", None), "username", None) or config.file_bot_username
                             photo = meta.poster_url or config.default_thumbnail_path
@@ -93,14 +99,30 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
 
             # 4. Search query deep-links (getfile-, search-, q_)
             query = raw_param
+            is_getfile = False
             for prefix in ("getfile-", "getfile_", "search-", "search_", "q-", "q_"):
                 if query.lower().startswith(prefix):
+                    is_getfile = prefix.startswith("getfile")
                     query = query[len(prefix):]
                     break
+            target_year: str | None = None
+            if is_getfile:
+                year_match = re.search(r"--(19\d{2}|20\d{2})$", query)
+                if year_match:
+                    target_year = year_match.group(1)
+                    query = query[:year_match.start()]
             query = query.replace("-", " ").replace("_", " ").strip()
             if query:
                 from .autofilter import process_search_query
-                await process_search_query(client, message, query, config, db)
+                await process_search_query(
+                    client,
+                    message,
+                    query,
+                    config,
+                    db,
+                    allow_subtitle_fallback=is_getfile,
+                    target_year=target_year,
+                )
                 return
 
         text = (

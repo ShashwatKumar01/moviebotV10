@@ -846,6 +846,7 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertEqual(resolve_updates_channel_join_url(cfg3), "https://t.me/imoviesmagic")
 
     def test_partial_title_fallback_search(self):
+        from autofilter_bot.core.cache import SEARCH_CACHE
         from autofilter_bot.core.database import Database, generate_fallback_queries
 
         def run_sync(coro):
@@ -856,42 +857,131 @@ class TestAutoFilterCore(unittest.TestCase):
             finally:
                 coro.close()
 
-        # TMDB subtitle with colon prioritizes part before ':'
-        cands_colon = generate_fallback_queries("Maatrubhumi: May War Rest in Peace")
+        # 1. Explicit colon subtitle works even on normal user queries
+        cands_colon = generate_fallback_queries("Maatrubhumi: May War Rest in Peace", allow_subtitle_fallback=False)
         self.assertEqual(cands_colon[0], "Maatrubhumi")
 
-        # Slugified getfile- query without colon trims right-to-left down to main title
-        cands_slug = generate_fallback_queries("Maatrubhumi May War Rest in Peace")
+        # 2. Normal user searches (allow_subtitle_fallback=False) MUST NOT drop sequel/trailing words
+        self.assertEqual(generate_fallback_queries("Drishyam 3", allow_subtitle_fallback=False), [])
+        cands_love = generate_fallback_queries("Love Story", allow_subtitle_fallback=False)
+        self.assertNotIn("Love", cands_love)
+        self.assertEqual(cands_love, ["LoveStory"])
+
+        # 3. Deep-link fallback protects sequel numbers & ambiguous short words
+        self.assertEqual(generate_fallback_queries("Border 2", allow_subtitle_fallback=True), [])
+        self.assertNotIn("Love", generate_fallback_queries("Love Forever", allow_subtitle_fallback=True))
+        cands_pushpa = generate_fallback_queries("Pushpa 2 The Rule", allow_subtitle_fallback=True)
+        self.assertIn("Pushpa 2", cands_pushpa)
+        self.assertNotIn("Pushpa", cands_pushpa)
+
+        # 4. Slugified getfile- query without colon resolves down to main title + keeps S01
+        cands_slug = generate_fallback_queries("Maatrubhumi May War Rest in Peace", allow_subtitle_fallback=True)
         self.assertIn("Maatrubhumi", cands_slug)
-
-        # Series query preserves S01 season tag while trimming subtitle
-        cands_tv = generate_fallback_queries("Akka The Untold Story S01")
+        cands_tv = generate_fallback_queries("Akka The Untold Story S01", allow_subtitle_fallback=True)
         self.assertIn("Akka S01", cands_tv)
-
-        # Generic stopword head ("The") must NOT become a 1-word fallback
-        cands_stop = generate_fallback_queries("The Red Sky")
+        cands_stop = generate_fallback_queries("The Red Sky", allow_subtitle_fallback=True)
         self.assertNotIn("The", cands_stop)
 
-        # Compound word collapse ("Maatru Bhumi" -> "MaatruBhumi")
-        cands_joined = generate_fallback_queries("Maatru Bhumi")
+        # 5. Compound word collapse ("Maatru Bhumi" -> "MaatruBhumi")
+        cands_joined = generate_fallback_queries("Maatru Bhumi", allow_subtitle_fallback=False)
         self.assertIn("MaatruBhumi", cands_joined)
 
-        # Database.search_files_with_fallback resolves full TMDB query to library partial filename
+        # 6. Database.search_files_with_fallback uses single-anchor $text lookup + year filter (only 2 DB queries, not 16!)
+        SEARCH_CACHE.clear()
+        recorded_filters = []
+
+        class FakeCursor:
+            def __init__(self, docs):
+                self._docs = docs
+
+            def sort(self, *args, **kwargs):
+                return self
+
+            def limit(self, *args, **kwargs):
+                return self
+
+            async def to_list(self, length=200):
+                return self._docs
+
+        class FakeFilesCol:
+            def find(self, flt):
+                recorded_filters.append(flt)
+                ts = (flt.get("$text") or {}).get("$search", "")
+                if ts == '"Maatrubhumi"':
+                    return FakeCursor([
+                        {"file_name": "MaatruBhumi (2026) Hindi HDTC 1080p x264 AAC CineVood mkv"},
+                        {"file_name": "Maatrubhumi (1953) Classic HDRip mkv"},
+                    ])
+                return FakeCursor([])
+
         db = Database("mongodb://localhost:27017", "test", "files")
-        calls = []
+        db._db = MagicMock()
+        db._db.__getitem__ = MagicMock(return_value=FakeFilesCol())
 
-        async def fake_search(q, max_results=200):
-            calls.append(q)
-            if q.lower() == "maatrubhumi":
-                return [{"file_name": "MaatruBhumi (2026) Hindi HDTC 1080p x264 AAC CineVood.mkv"}]
-            return []
-
-        db.search_files = fake_search  # type: ignore[method-assign]
-        files, matched = run_sync(db.search_files_with_fallback("Maatrubhumi May War Rest in Peace"))
-        self.assertEqual(len(files), 1)
+        files, matched = run_sync(
+            db.search_files_with_fallback(
+                "Maatrubhumi May War Rest in Peace",
+                allow_subtitle_fallback=True,
+                target_year="2026",
+            )
+        )
+        # Only 2 DB queries total ($text full -> $text anchor), NOT 16 full-collection scans!
+        self.assertEqual(len(recorded_filters), 2)
+        self.assertIn("$text", recorded_filters[0])
+        self.assertEqual(recorded_filters[1]["$text"]["$search"], '"Maatrubhumi"')
         self.assertEqual(matched, "Maatrubhumi")
-        self.assertEqual(calls[0], "Maatrubhumi May War Rest in Peace")
-        self.assertEqual(calls[-1], "Maatrubhumi")
+        # Year filter kept 2026 and dropped 1953
+        self.assertEqual(len(files), 1)
+        self.assertIn("2026", files[0]["file_name"])
+
+        # Unreleased 2026 movie ("Toxic 2026") must NOT return unrelated 2015 "Toxic"
+        SEARCH_CACHE.clear()
+
+        class FakeYearCol:
+            def find(self, flt):
+                ts = (flt.get("$text") or {}).get("$search", "")
+                if ts == '"Toxic"':
+                    return FakeCursor([{"file_name": "Toxic (2015) Hindi 720p mkv"}])
+                return FakeCursor([])
+
+        db._db.__getitem__ = MagicMock(return_value=FakeYearCol())
+        files_unrel, _ = run_sync(
+            db.search_files_with_fallback(
+                "Toxic A Fairy Tale for Grown Ups",
+                allow_subtitle_fallback=True,
+                target_year="2026",
+            )
+        )
+        self.assertEqual(files_unrel, [])
+
+        # Missing $text index (code 27) gracefully flips _text_index_available=False and falls back to regex
+        SEARCH_CACHE.clear()
+
+        class NoTextIdxCol:
+            def find(self, flt):
+                if "$text" in flt:
+                    err = Exception("text index required for $text query")
+                    err.code = 27
+                    raise err
+                return FakeCursor([{"file_name": "Drishyam 3 2026 mkv"}])
+
+        db2 = Database("mongodb://localhost:27017", "test", "files")
+        db2._db = MagicMock()
+        db2._db.__getitem__ = MagicMock(return_value=NoTextIdxCol())
+        files_notext, _ = run_sync(db2.search_files_with_fallback("Drishyam 3"))
+        self.assertFalse(db2._text_index_available)
+        self.assertEqual(len(files_notext), 1)
+
+        # Year slug encoding on Updates Channel button stays <= 64 chars
+        kb_yr = build_screenshot_1_keyboard(
+            bot_username="IMDBReview_bot",
+            query="Maatrubhumi: May War Rest in Peace",
+            year="2026",
+        )
+        url_yr = kb_yr.inline_keyboard[0][0].url
+        start_val = url_yr.split("?start=", 1)[1]
+        self.assertLessEqual(len(start_val), 64)
+        self.assertTrue(start_val.endswith("--2026"))
 
         # Ensure session-recovery regex parses matched title cleanly from both raw markdown and rendered text
         for header in (

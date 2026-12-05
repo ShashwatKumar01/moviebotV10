@@ -164,6 +164,7 @@ async def post_to_updates_channel(client: Client, config: Config, meta: MediaMet
         group_2_url=config.movie_group_2_url,
         season_number=meta.season_number,
         trailer_url=meta.trailer_url,
+        year=meta.year,
     )
 
     photo = meta.poster_url or config.default_thumbnail_path
