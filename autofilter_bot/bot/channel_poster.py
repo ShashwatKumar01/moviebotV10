@@ -113,12 +113,35 @@ async def _send_channel_post(
     return False
 
 
+def resolve_updates_channel_join_url(config: Config) -> str:
+    """Resolve the 'Join Channel' button URL for Updates Channel posts.
+
+    Prefers PRIMARY_AUTH_CHANNEL_INVITE_URLS (a distinct channel to promote) rather than
+    repeating updates_channel_invite_link (the same Updates Channel the user is already viewing).
+    """
+    same_channel_url = (getattr(config, "updates_channel_invite_link", "") or "").strip()
+    auth_urls = [
+        str(u).strip()
+        for u in (getattr(config, "auth_channel_invite_urls", ()) or ())
+        if str(u).strip()
+    ]
+    for url in auth_urls:
+        if url != same_channel_url:
+            return url
+    fallback_link = (getattr(config, "updates_channel_link", "") or "").strip()
+    if fallback_link and fallback_link != same_channel_url:
+        return fallback_link
+    if auth_urls:
+        return auth_urls[0]
+    return fallback_link or same_channel_url
+
+
 async def post_to_updates_channel(client: Client, config: Config, meta: MediaMeta) -> bool:
     """Post to Updates Channel using Screenshot 1 Template:
 
     Photo: Poster
     Caption: Screenshot 1 Template
-    Buttons: [📩 Click to get Files 📩] / [Movie Grp 1] [Movie Grp 2] / [Watch Trailer]
+    Buttons: [📩 Click to get Files 📩] / [Join Channel] [Join Group] / [Watch Trailer]
     """
     if not config.update_channel:
         logger.warning("UPDATE_CHANNEL is not configured.")
@@ -136,7 +159,7 @@ async def post_to_updates_channel(client: Client, config: Config, meta: MediaMet
     keyboard = build_screenshot_1_keyboard(
         bot_username=bot_username,
         query=meta.title,
-        updates_channel_link=config.updates_channel_invite_link or config.updates_channel_link,
+        updates_channel_link=resolve_updates_channel_join_url(config),
         group_1_url=config.movie_group_1_url,
         group_2_url=config.movie_group_2_url,
         season_number=meta.season_number,

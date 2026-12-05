@@ -55,7 +55,7 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
                             meta = await fetch_details_by_id(session, config.tmdb_api_key, media_type, media_id)
 
                         if meta:
-                            files = await db.search_files(meta.title, max_results=50)
+                            files, _ = await db.search_files_with_fallback(meta.title, max_results=50)
                             is_admin = bool(user and user.id in config.admin_ids)
                             bot_username = getattr(getattr(client, "me", None), "username", None) or config.file_bot_username
                             photo = meta.poster_url or config.default_thumbnail_path

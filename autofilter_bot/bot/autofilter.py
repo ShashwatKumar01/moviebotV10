@@ -161,10 +161,12 @@ async def process_search_query(
     except RPCError:
         pass
 
-    # 1. Search MongoDB files
-    files = await db.search_files(query_text, max_results=200)
-    if not files and query_text != raw_query.strip():
-        files = await db.search_files(raw_query.strip(), max_results=200)
+    # 1. Search MongoDB files (exact match first, falling back to subtitle-trimmed main title)
+    files, matched_query = await db.search_files_with_fallback(
+        query_text,
+        raw_query=raw_query.strip(),
+        max_results=200,
+    )
 
     if not files:
         if wait_msg:
@@ -182,13 +184,13 @@ async def process_search_query(
             )
         return
 
-    grouped_list = group_files_by_title(files, query_text)
+    grouped_list = group_files_by_title(files, matched_query)
 
     # Generate unique session key
-    query_key = f"{message.chat.id}_{message.id}_{abs(hash(query_text)) % 100000}"
+    query_key = f"{message.chat.id}_{message.id}_{abs(hash(matched_query)) % 100000}"
     AUTOFILTER_RESULTS[query_key] = {
         "grouped": grouped_list,
-        "query": query_text,
+        "query": matched_query,
         "title_page": 1,
         "active_idx": None,
         "user_id": int(user.id) if user else None,
@@ -203,16 +205,21 @@ async def process_search_query(
         page=1,
         page_size=8,
         bot_username=bot_username,
-        query_text=query_text,
+        query_text=matched_query,
     )
 
     match_count = len(grouped_list)
     plural_title = "title" if match_count == 1 else "titles"
     total_matched_files = sum(item["file_count"] for item in grouped_list)
     plural_file = "file" if total_matched_files == 1 else "files"
+    match_note = (
+        f"\n*(Showing closest library match for `{query_text}`)*"
+        if matched_query.lower() != query_text.lower()
+        else ""
+    )
 
     text = (
-        f"🔍 **Search Results for:** `{query_text}`\n"
+        f"🔍 **Search Results for:** `{matched_query}`{match_note}\n"
         f"Found **{match_count}** {plural_title} ({total_matched_files} {plural_file}) in library.\n\n"
         f"👇 **Select your movie / series below to get files:**"
     )
@@ -341,16 +348,20 @@ async def render_selected_title(
     if not data:
         # Auto-recover from message text/caption
         msg_text = (query.message.text or query.message.caption or "")
-        match = re.search(r"Search Results for:\s*`?([^`\n]+)`?", msg_text, re.IGNORECASE)
+        match = re.search(
+            r"Search Results for:\*{0,2}\s*`?([^`\n]+?)`?(?:\n|$)",
+            msg_text,
+            re.IGNORECASE,
+        )
         query_text = match.group(1).strip() if match else ""
         if query_text:
-            files = await db.search_files(query_text)
+            files, matched_query = await db.search_files_with_fallback(query_text)
             if files:
-                grouped_list = group_files_by_title(files, query_text)
+                grouped_list = group_files_by_title(files, matched_query)
                 reply_msg = getattr(query.message, "reply_to_message", None)
                 data = {
                     "grouped": grouped_list,
-                    "query": query_text,
+                    "query": matched_query,
                     "title_page": 1,
                     "active_idx": None,
                     "user_id": _extract_reply_owner_id(query.message),
@@ -692,13 +703,13 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             match = re.search(r"\*\*(.+?)\*\*", msg_text)
             extracted_title = match.group(1).strip() if match else ""
             if extracted_title:
-                files = await db.search_files(extracted_title)
+                files, matched_title = await db.search_files_with_fallback(extracted_title)
                 if files:
-                    grouped_list = group_files_by_title(files, extracted_title)
+                    grouped_list = group_files_by_title(files, matched_title)
                     reply_msg = getattr(query.message, "reply_to_message", None)
                     data = {
                         "grouped": grouped_list,
-                        "query": extracted_title,
+                        "query": matched_title,
                         "title_page": title_page,
                         "active_idx": None,
                         "user_id": _extract_reply_owner_id(query.message),

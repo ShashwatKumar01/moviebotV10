@@ -13,6 +13,96 @@ from .cache import SEARCH_CACHE
 
 logger = logging.getLogger(__name__)
 
+_FALLBACK_STOPWORDS = frozenset({
+    "the", "a", "an", "in", "on", "at", "of", "to", "for", "and", "or",
+    "is", "it", "my", "no", "mr", "ms", "mrs", "dr", "st", "la", "le", "el",
+    "part", "chapter", "season", "episode", "movie", "film", "series",
+    "vol", "volume", "new", "day", "man", "one", "two", "all",
+})
+_SUBTITLE_SPLIT_RE = re.compile(r"\s*(?::|\s+[\-\–\—]\s+)\s*")
+_LEADING_ARTICLE_RE = re.compile(r"^(?:the|an?)\s+", re.IGNORECASE)
+
+
+def generate_fallback_queries(raw_query: str) -> list[str]:
+    """Generate progressively shorter fallback queries for TMDB/subtitle mismatches.
+
+    Example: "Maatrubhumi: May War Rest in Peace" -> [..., "Maatrubhumi May", "Maatrubhumi"].
+    Preserves trailing season tags (e.g. S01) and skips generic single-word stopwords.
+    """
+    clean = (raw_query or "").strip()
+    if not clean:
+        return []
+
+    candidates: list[str] = []
+    seen: set[str] = {clean.lower()}
+
+    def _add(cand: str) -> None:
+        c = re.sub(r"\s+", " ", cand).strip()
+        low = c.lower()
+        if len(c) >= 2 and low not in seen:
+            seen.add(low)
+            candidates.append(c)
+
+    # Extract trailing season tag so TV deep-links keep their season precision
+    words = re.findall(r"[A-Za-z0-9]+", clean)
+    season_suffix: str | None = None
+    title_words = list(words)
+    if len(words) >= 2 and re.fullmatch(r"S\d{1,2}", words[-1], re.IGNORECASE):
+        season_suffix = words[-1].upper()
+        title_words = words[:-1]
+    elif len(words) >= 3 and words[-2].lower() == "season" and words[-1].isdigit():
+        season_suffix = f"S{int(words[-1]):02d}"
+        title_words = words[:-2]
+
+    # 1. Subtitle split on ':' or spaced dashes (e.g. "Title: Subtitle" -> "Title")
+    if ":" in clean or re.search(r"\s[\-\–\—]\s", clean):
+        head = _SUBTITLE_SPLIT_RE.split(clean, maxsplit=1)[0].strip()
+        head_clean = re.sub(r"[^\w\s\-]", " ", head).strip()
+        if head_clean:
+            if season_suffix and season_suffix.lower() not in head_clean.lower():
+                _add(f"{head_clean} {season_suffix}")
+            else:
+                _add(head_clean)
+            if _LEADING_ARTICLE_RE.match(head_clean):
+                stripped_head = _LEADING_ARTICLE_RE.sub("", head_clean).strip()
+                if len(stripped_head) >= 4:
+                    _add(f"{stripped_head} {season_suffix}" if season_suffix else stripped_head)
+
+    def _is_usable_single_word(word: str) -> bool:
+        if word.isdigit():
+            return False
+        if season_suffix:
+            return len(word) >= 3 and word.lower() not in _FALLBACK_STOPWORDS
+        return len(word) >= 4 and word.lower() not in _FALLBACK_STOPWORDS
+
+    # 2. Progressive right-trimming of multi-word titles (bound upper prefix length so short core words always fit)
+    if len(title_words) >= 2:
+        max_prefix = min(len(title_words) - 1, 5)
+        for count in range(max_prefix, 1, -1):
+            prefix = " ".join(title_words[:count])
+            _add(f"{prefix} {season_suffix}" if season_suffix else prefix)
+
+        if _is_usable_single_word(title_words[0]):
+            _add(f"{title_words[0]} {season_suffix}" if season_suffix else title_words[0])
+
+        # Also try stripping leading article ("The Foo Bar" -> "Foo Bar" -> "Foo")
+        if title_words[0].lower() in ("the", "a", "an") and len(title_words) >= 2:
+            tail = title_words[1:]
+            for count in range(min(len(tail), 4), 1, -1):
+                prefix = " ".join(tail[:count])
+                _add(f"{prefix} {season_suffix}" if season_suffix else prefix)
+            if _is_usable_single_word(tail[0]):
+                _add(f"{tail[0]} {season_suffix}" if season_suffix else tail[0])
+
+    # 3. Space-collapsed form for CamelCase/compound filenames ("Maatru Bhumi" -> "MaatruBhumi")
+    if 2 <= len(title_words) <= 3 and not any(w.isdigit() for w in title_words):
+        joined = "".join(title_words)
+        if len(joined) >= 6:
+            _add(f"{joined} {season_suffix}" if season_suffix else joined)
+
+    # Cap total fallback queries to keep DB load bounded
+    return candidates[:8]
+
 
 class Database:
     def __init__(self, uri: str, database_name: str, collection_name: str = "Telegram_files"):
@@ -203,6 +293,46 @@ class Database:
         except Exception as exc:
             logger.error("Error searching MongoDB for %r: %s", query, exc)
             return []
+
+    async def search_files_with_fallback(
+        self,
+        query: str,
+        raw_query: str | None = None,
+        max_results: int = 200,
+    ) -> tuple[list[dict[str, Any]], str]:
+        """Search exact query first, falling back to core/subtitle-stripped queries when empty."""
+        query_clean = (query or "").strip()
+        raw_clean = (raw_query or "").strip()
+        primary = query_clean or raw_clean
+        if not primary:
+            return [], ""
+
+        tried: set[str] = set()
+        initial_queries = [q for q in (query_clean, raw_clean) if q]
+        for q in initial_queries:
+            low = q.lower()
+            if low in tried:
+                continue
+            tried.add(low)
+            files = await self.search_files(q, max_results=max_results)
+            if files:
+                return files, q
+
+        fallback_pool: list[str] = []
+        for source in (raw_clean, query_clean):
+            if source:
+                fallback_pool.extend(generate_fallback_queries(source))
+
+        for cand in fallback_pool:
+            low = cand.lower()
+            if low in tried:
+                continue
+            tried.add(low)
+            files = await self.search_files(cand, max_results=max_results)
+            if files:
+                return files, cand
+
+        return [], primary
 
     async def get_file_by_id(self, file_id: str) -> dict[str, Any] | None:
         try:

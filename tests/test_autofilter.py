@@ -817,7 +817,90 @@ class TestAutoFilterCore(unittest.TestCase):
         c4.updates_watchdog_task = MagicMock(done=MagicMock(return_value=True))
         self.assertFalse(is_session_healthy(c4))
 
+    def test_updates_channel_join_url_resolution(self):
+        from types import SimpleNamespace
+        from autofilter_bot.bot.channel_poster import resolve_updates_channel_join_url
 
+        # Prefer PRIMARY_AUTH_CHANNEL_INVITE_URLS over self-loop updates_channel_invite_link
+        cfg1 = SimpleNamespace(
+            updates_channel_invite_link="https://t.me/+cQxPLyBRxm0wNzM9",
+            updates_channel_link="https://t.me/imoviesmagic",
+            auth_channel_invite_urls=("https://t.me/imoviesmagic",),
+        )
+        self.assertEqual(resolve_updates_channel_join_url(cfg1), "https://t.me/imoviesmagic")
+
+        # Skip URL matching updates_channel_invite_link and select the next URL
+        cfg2 = SimpleNamespace(
+            updates_channel_invite_link="https://t.me/+cQxPLyBRxm0wNzM9",
+            updates_channel_link="https://t.me/fallback",
+            auth_channel_invite_urls=("https://t.me/+cQxPLyBRxm0wNzM9", "https://t.me/+anotherChannel"),
+        )
+        self.assertEqual(resolve_updates_channel_join_url(cfg2), "https://t.me/+anotherChannel")
+
+        # Fall back to updates_channel_link if auth_channel_invite_urls only has the same channel invite
+        cfg3 = SimpleNamespace(
+            updates_channel_invite_link="https://t.me/+cQxPLyBRxm0wNzM9",
+            updates_channel_link="https://t.me/imoviesmagic",
+            auth_channel_invite_urls=("https://t.me/+cQxPLyBRxm0wNzM9",),
+        )
+        self.assertEqual(resolve_updates_channel_join_url(cfg3), "https://t.me/imoviesmagic")
+
+    def test_partial_title_fallback_search(self):
+        from autofilter_bot.core.database import Database, generate_fallback_queries
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        # TMDB subtitle with colon prioritizes part before ':'
+        cands_colon = generate_fallback_queries("Maatrubhumi: May War Rest in Peace")
+        self.assertEqual(cands_colon[0], "Maatrubhumi")
+
+        # Slugified getfile- query without colon trims right-to-left down to main title
+        cands_slug = generate_fallback_queries("Maatrubhumi May War Rest in Peace")
+        self.assertIn("Maatrubhumi", cands_slug)
+
+        # Series query preserves S01 season tag while trimming subtitle
+        cands_tv = generate_fallback_queries("Akka The Untold Story S01")
+        self.assertIn("Akka S01", cands_tv)
+
+        # Generic stopword head ("The") must NOT become a 1-word fallback
+        cands_stop = generate_fallback_queries("The Red Sky")
+        self.assertNotIn("The", cands_stop)
+
+        # Compound word collapse ("Maatru Bhumi" -> "MaatruBhumi")
+        cands_joined = generate_fallback_queries("Maatru Bhumi")
+        self.assertIn("MaatruBhumi", cands_joined)
+
+        # Database.search_files_with_fallback resolves full TMDB query to library partial filename
+        db = Database("mongodb://localhost:27017", "test", "files")
+        calls = []
+
+        async def fake_search(q, max_results=200):
+            calls.append(q)
+            if q.lower() == "maatrubhumi":
+                return [{"file_name": "MaatruBhumi (2026) Hindi HDTC 1080p x264 AAC CineVood.mkv"}]
+            return []
+
+        db.search_files = fake_search  # type: ignore[method-assign]
+        files, matched = run_sync(db.search_files_with_fallback("Maatrubhumi May War Rest in Peace"))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(matched, "Maatrubhumi")
+        self.assertEqual(calls[0], "Maatrubhumi May War Rest in Peace")
+        self.assertEqual(calls[-1], "Maatrubhumi")
+
+        # Ensure session-recovery regex parses matched title cleanly from both raw markdown and rendered text
+        for header in (
+            "🔍 **Search Results for:** `Maatrubhumi`\n*(Showing closest library match for `Maatrubhumi May War Rest in Peace`)*",
+            "🔍 Search Results for: Maatrubhumi\n(Showing closest library match for Maatrubhumi May War Rest in Peace)",
+        ):
+            m = re.search(r"Search Results for:\*{0,2}\s*`?([^`\n]+?)`?(?:\n|$)", header, re.IGNORECASE)
+            self.assertIsNotNone(m)
+            self.assertEqual(m.group(1).strip(), "Maatrubhumi")
 
 
 if __name__ == "__main__":
