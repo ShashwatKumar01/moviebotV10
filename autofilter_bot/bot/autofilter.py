@@ -38,6 +38,11 @@ from .keyboards import (
 )
 from .channel_poster import post_to_updates_channel, post_to_public_channel
 from .force_sub import is_user_authorized, send_force_sub_prompt, send_force_sub_prompt_callback
+from util.search_ui import (
+    SearchLoader,
+    format_primary_not_found_text,
+    format_primary_results_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -157,12 +162,9 @@ async def process_search_query(
 
     is_group = message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
 
-    # Immediate feedback message while query is processed
-    wait_msg: Message | None = None
-    try:
-        wait_msg = await message.reply_text("⏳ **Searching library, please wait...**")
-    except RPCError:
-        pass
+    # Immediate animated search feedback while query runs concurrently
+    loader = SearchLoader(client, message, query_text)
+    await loader.start()
 
     # 1. Search MongoDB files (exact match first; subtitle trimming enabled only for deep-links or explicit ':'/'-')
     files, matched_query = await db.search_files_with_fallback(
@@ -174,19 +176,10 @@ async def process_search_query(
     )
 
     if not files:
-        if wait_msg:
-            try:
-                await wait_msg.delete()
-            except RPCError:
-                pass
-        if not is_group:
-            await message.reply_text(
-                f"❌ **No files found for** `{query_text}`.\n\n"
-                f"💡 **Tips:**\n"
-                f"• Check the spelling\n"
-                f"• Try searching with just the main title (e.g., `Akka` or `Chaar Yaar`)\n"
-                f"• Or browse upcoming & recent releases with `/new`"
-            )
+        if is_group:
+            await loader.cleanup()
+        else:
+            await loader.finish_with_text(format_primary_not_found_text(query_text))
         return
 
     grouped_list = group_files_by_title(files, matched_query)
@@ -214,32 +207,19 @@ async def process_search_query(
     )
 
     match_count = len(grouped_list)
-    plural_title = "title" if match_count == 1 else "titles"
     total_matched_files = sum(item["file_count"] for item in grouped_list)
-    plural_file = "file" if total_matched_files == 1 else "files"
-    match_note = (
-        f"\n*(Showing closest library match for `{query_text}`)*"
-        if matched_query.lower() != query_text.lower()
-        else ""
-    )
-
-    text = (
-        f"🔍 **Search Results for:** `{matched_query}`{match_note}\n"
-        f"Found **{match_count}** {plural_title} ({total_matched_files} {plural_file}) in library.\n\n"
-        f"👇 **Select your movie / series below to get files:**"
+    text = format_primary_results_text(
+        matched_query=matched_query,
+        original_query=query_text,
+        match_count=match_count,
+        total_files=total_matched_files,
     )
 
     try:
-        if wait_msg:
-            try:
-                await wait_msg.delete()
-            except RPCError:
-                pass
-
-        sent = await message.reply_text(text=text, reply_markup=keyboard)
+        sent = await loader.finish_with_text(text, reply_markup=keyboard)
 
         # Auto-delete search results after configured seconds (default 30 mins)
-        if config.auto_delete_seconds > 0:
+        if sent and config.auto_delete_seconds > 0:
             asyncio.create_task(
                 _auto_delete_message(client, sent.chat.id, sent.id, config.auto_delete_seconds)
             )
@@ -745,14 +725,12 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
         )
 
         match_count = len(grouped_list)
-        plural_title = "title" if match_count == 1 else "titles"
         total_matched_files = sum(item["file_count"] for item in grouped_list)
-        plural_file = "file" if total_matched_files == 1 else "files"
-
-        text = (
-            f"🔍 **Search Results for:** `{query_text}`\n"
-            f"Found **{match_count}** {plural_title} ({total_matched_files} {plural_file}) in library.\n\n"
-            f"👇 **Select your movie / series below to get files:**"
+        text = format_primary_results_text(
+            matched_query=query_text,
+            original_query=query_text,
+            match_count=match_count,
+            total_files=total_matched_files,
         )
 
         chat_id = query.message.chat.id

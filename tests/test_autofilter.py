@@ -992,6 +992,106 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertIsNotNone(m)
             self.assertEqual(m.group(1).strip(), "Maatrubhumi")
 
+    def test_search_ui_loader_and_formatters(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from util.search_ui import (
+            SearchLoader,
+            format_primary_not_found_text,
+            format_primary_results_text,
+            format_search_frame,
+            format_secondary_not_found_text,
+            format_secondary_results_caption,
+        )
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        # HTML-escaped frames across stages
+        f0 = format_search_frame("Tom & Jerry <2026>", 0)
+        f1 = format_search_frame("Maatrubhumi", 1)
+        self.assertIn("Tom &amp; Jerry &lt;2026&gt;", f0)
+        self.assertIn("🎬", f0)
+        self.assertIn("🍿", f1)
+
+        # Primary results card still parses via Step 1 session-recovery regex
+        p_txt = format_primary_results_text("Maatrubhumi", "Maatrubhumi May War Rest in Peace", 1, 4)
+        self.assertIn("Closest library match", p_txt)
+        m = re.search(r"Search Results for:\*{0,2}\s*`?([^`\n]+?)`?(?:\n|$)", p_txt, re.IGNORECASE)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1).strip(), "Maatrubhumi")
+
+        self.assertIn("Oops! No files found", format_primary_not_found_text("Drishyam 3"))
+        self.assertIn("Files Ready", format_secondary_results_caption("Panchayat S05", 10))
+        self.assertIn("couldn't find", format_secondary_not_found_text("Shashwat", "Drishyam 3"))
+
+        client = MagicMock()
+        client.send_chat_action = AsyncMock()
+
+        loader_msg = MagicMock()
+        loader_msg.edit_text = AsyncMock(return_value=loader_msg)
+        loader_msg.delete = AsyncMock()
+
+        target_msg = MagicMock()
+        target_msg.chat = SimpleNamespace(id=-100123)
+        target_msg.reply_text = AsyncMock(return_value=loader_msg)
+
+        scheduled_coros = []
+
+        class FakeTask:
+            def __init__(self):
+                self._done = False
+                self.cancelled = False
+
+            def done(self):
+                return self._done
+
+            def cancel(self):
+                self.cancelled = True
+                self._done = True
+
+        fake_task = FakeTask()
+
+        def fake_create_task(coro):
+            scheduled_coros.append(coro)
+            return fake_task
+
+        loader = SearchLoader(client, target_msg, "Maatrubhumi", step_interval=0.01, max_updates=2)
+        with patch("util.search_ui.asyncio.create_task", side_effect=fake_create_task):
+            run_sync(loader.start())
+
+        client.send_chat_action.assert_awaited_once()
+        target_msg.reply_text.assert_awaited_once()
+        self.assertEqual(len(scheduled_coros), 1)
+
+        # Drive the animation coroutine cleanly without event-loop socketpair
+        with patch("util.search_ui.asyncio.sleep", new=AsyncMock(return_value=None)):
+            run_sync(scheduled_coros[0])
+        self.assertEqual(loader_msg.edit_text.await_count, 2)
+
+        res = run_sync(loader.finish_with_text("Done Card"))
+        self.assertIs(res, loader_msg)
+        self.assertTrue(fake_task.cancelled)
+        self.assertEqual(loader_msg.edit_text.await_args.kwargs["text"], "Done Card")
+        loader_msg.delete.assert_not_awaited()
+
+        # Cleanup cancels background animation and deletes temporary loader message
+        scheduled_coros.clear()
+        fake_task2 = FakeTask()
+        loader2 = SearchLoader(client, target_msg, "Panchayat", step_interval=0.5, max_updates=2)
+        with patch("util.search_ui.asyncio.create_task", side_effect=lambda c: (scheduled_coros.append(c), fake_task2)[1]):
+            run_sync(loader2.start())
+        for c in scheduled_coros:
+            c.close()
+        run_sync(loader2.cleanup())
+        self.assertTrue(fake_task2.cancelled)
+        loader_msg.delete.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()

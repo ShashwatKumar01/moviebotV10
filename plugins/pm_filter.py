@@ -43,6 +43,11 @@ from database.filters_mdb import (
     get_filters,
 )
 from util.human_readable import humanbytes
+from util.search_ui import (
+    SearchLoader,
+    format_secondary_not_found_text,
+    format_secondary_results_caption,
+)
 import time as _mono_time
 
 _SECONDARY_BASE_CACHE: dict[str, tuple[float, str, list]] = {}
@@ -1892,21 +1897,22 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
 
 async def auto_filter(client, msg, spoll=False):
-    waiting_message = None
+    loader: SearchLoader | None = None
 
     async def delete_waiting_message():
-        nonlocal waiting_message
-        if waiting_message:
-            try:
-                await waiting_message.delete()
-            except Exception:
-                pass
-            waiting_message = None
+        if loader is not None:
+            await loader.cleanup()
+
+    async def send_or_morph_text(text, reply_markup=None):
+        if loader is not None:
+            return await loader.finish_with_text(text, reply_markup=reply_markup)
+        return await message.reply_text(text, reply_markup=reply_markup, disable_web_page_preview=True)
 
     if not spoll:
         message = msg
         settings = await get_settings(message.chat.id)
-        if message.text.startswith("/"): return  # ignore commands
+        if not getattr(message, "text", None) or message.text.startswith("/"):
+            return  # ignore non-text or commands
         if re.findall("((^\/|^,|^!|^\.|^[\U0001F600-\U000E007F]).*)", message.text):
             return
         if len(message.text) < 100:
@@ -1926,36 +1932,46 @@ async def auto_filter(client, msg, spoll=False):
             search = re.sub(r"\s+", " ", search).strip()
             search = search.replace("-", " ")
             search = search.replace(":","")            
-            if message.chat.type == enums.ChatType.PRIVATE:
-                waiting_message = await message.reply_text("<b>Please wait 5 seconds, searching...</b>")
+            loader = SearchLoader(client, message, search or requested_movie)
+            await loader.start()
             files, offset, total_results = await get_search_results_badAss_LazyDeveloperr(message.chat.id ,search, offset=0, filter=True)
             if not files:
-                await delete_waiting_message()
                 # Generate the search URL
                 generated_link = f"https://google.com/search?q={quote(search)}"
-                await client.send_message(req_channel,f"-🦋 #REQUESTED_CONTENT 🦋-\n\n📝**Content Name** :`{search}`\n**Requested By**: {message.from_user.first_name}\n **USER ID**:{user_id}\n\n🗃️",
-                                                                                                       reply_markup=InlineKeyboardMarkup([
-                                                                                                                                        [InlineKeyboardButton(text=f"🤞Request Recieved", callback_data=f"notify_user_req_rcvd:{user_id}:{requested_movie}")],
-                                                                                                                                        [InlineKeyboardButton(text=f"✅Upload Done", callback_data=f"notify_userupl:{user_id}:{requested_movie}")],
-                                                                                                                                        [InlineKeyboardButton(text=f"⚡Already Upl..", callback_data=f"notify_user_alrupl:{user_id}:{requested_movie}"),InlineKeyboardButton("🖊Spell Error", callback_data=f"notify_user_spelling_error:{user_id}:{requested_movie}")],
-                                                                                                                                        [InlineKeyboardButton(text=f"😒Not Available", callback_data=f"notify_user_not_avail:{user_id}:{requested_movie}")],
-                                                                                                                                        [InlineKeyboardButton("❌Reject Req", callback_data=f"notify_user_req_rejected:{user_id}:{requested_movie}")]
-                                                                                                                                        ]))
-                
-                l = await message.reply_text(text=f"△ HeY `{message.from_user.first_name}`🥰,\nI ᴄᴏᴜʟᴅɴ'ᴛ ғɪɴᴅ ᴀɴʏᴛʜɪɴɢ ʀᴇʟᴀᴛᴇᴅ ᴛᴏ ʏᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ.🤧\n>Tʀʏ ʀᴇᴀᴅɪɴɢ ᴛʜᴇ ɪɴsᴛʀᴜᴄᴛɪᴏɴs ʙᴇʟᴏᴡ 👇",
-                                                                                                       reply_markup=InlineKeyboardMarkup([
-                                                                                                                                        [ InlineKeyboardButton("HIN", callback_data="read_in_hin"),
-                                                                                                                                          InlineKeyboardButton("ENG", callback_data="read_in_eng"),
-                                                                                                                                          InlineKeyboardButton("MAL", callback_data="read_in_mal"),
-                                                                                                                                          InlineKeyboardButton("TAM", callback_data="read_in_tam")
-                                                                                                                                        ],[
-                                                                                                                                          InlineKeyboardButton("Sanskrit", callback_data="read_in_san"),
-                                                                                                                                          InlineKeyboardButton("Urdu", callback_data="read_in_urd")
-                                                                                                                                        ],
-                                                                                                                                        [ InlineKeyboardButton("═• Search name on google​ •═", url=generated_link)],
-                                                                                                                                        ]))
+                try:
+                    await client.send_message(req_channel,f"-🦋 #REQUESTED_CONTENT 🦋-\n\n📝**Content Name** :`{search}`\n**Requested By**: {message.from_user.first_name}\n **USER ID**:{user_id}\n\n🗃️",
+                                                                                                           reply_markup=InlineKeyboardMarkup([
+                                                                                                                                            [InlineKeyboardButton(text=f"🤞Request Recieved", callback_data=f"notify_user_req_rcvd:{user_id}:{requested_movie}")],
+                                                                                                                                            [InlineKeyboardButton(text=f"✅Upload Done", callback_data=f"notify_userupl:{user_id}:{requested_movie}")],
+                                                                                                                                            [InlineKeyboardButton(text=f"⚡Already Upl..", callback_data=f"notify_user_alrupl:{user_id}:{requested_movie}"),InlineKeyboardButton("🖊Spell Error", callback_data=f"notify_user_spelling_error:{user_id}:{requested_movie}")],
+                                                                                                                                            [InlineKeyboardButton(text=f"😒Not Available", callback_data=f"notify_user_not_avail:{user_id}:{requested_movie}")],
+                                                                                                                                            [InlineKeyboardButton("❌Reject Req", callback_data=f"notify_user_req_rejected:{user_id}:{requested_movie}")]
+                                                                                                                                            ]))
+                except Exception:
+                    pass
+
+                l = await send_or_morph_text(
+                    format_secondary_not_found_text(message.from_user.first_name, search or requested_movie),
+                    reply_markup=InlineKeyboardMarkup([
+                        [
+                            InlineKeyboardButton("HIN", callback_data="read_in_hin"),
+                            InlineKeyboardButton("ENG", callback_data="read_in_eng"),
+                            InlineKeyboardButton("MAL", callback_data="read_in_mal"),
+                            InlineKeyboardButton("TAM", callback_data="read_in_tam"),
+                        ],
+                        [
+                            InlineKeyboardButton("Sanskrit", callback_data="read_in_san"),
+                            InlineKeyboardButton("Urdu", callback_data="read_in_urd"),
+                        ],
+                        [InlineKeyboardButton("═• Search name on google​ •═", url=generated_link)],
+                    ]),
+                )
                 await asyncio.sleep(60)
-                await l.delete()    
+                if l:
+                    try:
+                        await l.delete()
+                    except Exception:
+                        pass
                 if settings["spell_check"]:
                     return await advantage_spell_chok(msg)
                 else:
@@ -1978,7 +1994,7 @@ async def auto_filter(client, msg, spoll=False):
     lazyuser_id = message.from_user.id
     try:
         if temp.SHORT.get(lazyuser_id)==None:
-            return await message.reply_text(text="<b>Please Search Again in Group</b>")
+            return await send_or_morph_text("<b>Please Search Again in Group</b>")
         else:
             chat_id = temp.SHORT.get(lazyuser_id)
     except Exception as e:
@@ -2251,7 +2267,7 @@ async def auto_filter(client, msg, spoll=False):
             **locals()
         )
     else:
-        cap = f"⚡Baby, Here is what i found for your query {search}"
+        cap = format_secondary_results_caption(search, total_results)
     if imdb and imdb.get('poster'):
         try:
             z = await message.reply_photo(photo=imdb.get('poster'), caption=cap[:1024],
@@ -2278,25 +2294,33 @@ async def auto_filter(client, msg, spoll=False):
 
         except Exception as e:
             logger.exception(e)
-            n = await message.reply_text(cap, reply_markup=InlineKeyboardMarkup(btn))
-            await delete_waiting_message()
+            n = await send_or_morph_text(cap, reply_markup=InlineKeyboardMarkup(btn))
             # thanksz = await message.reply_text(f"♥ Heads up for **<a href='https://t.me/LazyDeveloperr'>𓆩• LazyDeveloper •𓆪</a>**...\n<code>🎉 we love you 🎊</code>")
             # await asyncio.sleep(5)
             # await thanksz.delete()
-            if SELF_DELETE:
+            if SELF_DELETE and n:
                 await asyncio.sleep(SELF_DELETE_SECONDS)
-                await n.delete()         
+                try:
+                    await n.delete()
+                except Exception:
+                    pass
     else:
-        p = await message.reply_text(cap, reply_markup=InlineKeyboardMarkup(btn))
-        await delete_waiting_message()
+        p = await send_or_morph_text(cap, reply_markup=InlineKeyboardMarkup(btn))
         # thanksx = await message.reply_text(f"♥ Heads up for **<a href='https://t.me/LazyDeveloperr'>𓆩• LazyDeveloper •𓆪</a>**...\n<code>🎉 we love you 🎊</code>")
         # await asyncio.sleep(5)
         # await thanksx.delete()
         await asyncio.sleep(250)
-        await p.delete()
-        if SELF_DELETE:
+        if p:
+            try:
+                await p.delete()
+            except Exception:
+                pass
+        if SELF_DELETE and p:
             await asyncio.sleep(SELF_DELETE_SECONDS)
-            await p.delete()
+            try:
+                await p.delete()
+            except Exception:
+                pass
     if spoll:
         await msg.message.delete()
 
