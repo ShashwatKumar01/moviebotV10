@@ -1022,11 +1022,15 @@ async def check_auth_status(bot, message):
         except Exception as exc:
             report.append(f"• **Your Channel Status:** `❌ {exc}`")
 
-        # Check DB join request
+        # Check DB/memory join request
         chat_id = ref if isinstance(ref, int) else None
         if chat_id:
+            from utils import has_secondary_join_req
+            has_mem_req = has_secondary_join_req(message.from_user.id, chat_id)
             has_db_req = await db.find_join_req(message.from_user.id, chat_id)
-            report.append(f"• **DB Join Request:** `{'✅ Found in DB' if has_db_req else '❌ Not in DB'}`")
+            report.append(
+                f"• **Pending Join Request:** `{'✅ Active (RAM/DB)' if (has_mem_req or has_db_req) else '❌ Not recorded'}`"
+            )
 
         report.append("")
 

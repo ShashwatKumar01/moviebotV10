@@ -9,45 +9,28 @@ from info import AUTH_CHANNEL
 from pyrogram import enums
 
 async def handle_force_subscribe(bot, message):
-    try:
-        invite_link = await bot.create_chat_invite_link(int(AUTH_CHANNEL))
-    except FloodWait as e:
-        await asyncio.sleep(e.x)
+    """Verify membership or pending private-channel join request using shared auth checks."""
+    user = getattr(message, "from_user", None)
+    if not user:
         return 400
     try:
-        user = await bot.get_chat_member(int(AUTH_CHANNEL), message.from_user.id)
-        if user.status == "kicked":
-            await bot.send_message(
-                chat_id=message.from_user.id,
-                text="Sorry Sir, You are Banned. .",
-                parse_mode=enums.ParseMode.MARKDOWN,
-                disable_web_page_preview=True,
-                reply_to_message_id=message.message_id,
-            )
-            return 400
-    except UserNotParticipant:
+        from utils import get_missing_auth_channels, build_auth_channels_markup
+        missing = await get_missing_auth_channels(bot, user.id)
+        if not missing:
+            return None
+        markup = await build_auth_channels_markup(bot, missing, retry_payload="subscribe")
         await bot.send_message(
-            chat_id=message.from_user.id,
-            text="**Please Join My Update Channel To Use Me**",
-            reply_markup=InlineKeyboardMarkup(
-                [
-                    [
-                        InlineKeyboardButton("✴️ Join My Update Channel ✴️", url=invite_link.invite_link)
-                    ]
-                ]
+            chat_id=user.id,
+            text=(
+                "⚠️ **Please join (or send a join request to) our Update Channel to use this feature!**\n"
+                "After joining or requesting, tap **✅ Check Joined**."
             ),
+            reply_markup=markup,
             parse_mode=enums.ParseMode.MARKDOWN,
-            reply_to_message_id=message.message_id,
+            disable_web_page_preview=True,
         )
         return 400
     except Exception:
-        await bot.send_message(
-            chat_id=message.from_user.id,
-            text="Something Went Wrong.",
-            parse_mode=enums.ParseMode.MARKDOWN,
-            disable_web_page_preview=True,
-            reply_to_message_id=message.message_id,
-        )
-        return 400
+        return None
 
 

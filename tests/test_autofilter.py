@@ -51,6 +51,7 @@ mock_enums.ChatType = MagicMock()
 mock_enums.ChatType.PRIVATE = "private"
 mock_enums.ChatType.GROUP = "group"
 mock_enums.ChatType.SUPERGROUP = "supergroup"
+mock_pyrogram.enums = mock_enums
 sys.modules["pyrogram.enums"] = mock_enums
 
 # Mock motor to prevent DNS resolution in sandbox
@@ -591,14 +592,28 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertIn("Download File", content)
 
     def test_force_sub_and_join_requests(self):
+        import time as _t
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
         from autofilter_bot.bot.force_sub import (
             get_force_sub_targets,
+            has_join_request,
+            is_subscribed_to_target,
             record_join_request,
             _join_requests,
             _force_sub_chat_ref_for,
             _force_sub_join_url_for,
         )
         from autofilter_bot.config import Config
+        from autofilter_bot.core.database import Database
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
 
         cfg = Config(
             api_id=123,
@@ -635,21 +650,86 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertIsNone(_force_sub_chat_ref_for("https://t.me/+cQxPLyBRxm0wNzM9"))
         self.assertEqual(_force_sub_join_url_for("@imoviesmagic"), "https://t.me/imoviesmagic")
 
-        # Test join request recording in fast cache
+        # 1. Pending join request must remain valid even after >300s (TTL=0 default)
+        _join_requests.clear()
         record_join_request(user_id=999, chat_id=-1002025864946)
         self.assertIn(-1002025864946, _join_requests.get(999, {}))
         self.assertNotIn(-999999999999, _join_requests.get(999, {}))
+        _join_requests[999][-1002025864946] = _t.time() - 86400  # 24h old
+        with patch.dict(os.environ, {"FORCE_SUB_REQUEST_TTL_HOURS": "0"}, clear=False):
+            self.assertTrue(run_sync(has_join_request(999, -1002025864946)))
+
+        # 2. When Telegram reports LEFT for a still-pending user, keep request and authorize True
+        client = MagicMock()
+        client.get_chat_member = AsyncMock(return_value=SimpleNamespace(status=mock_enums.ChatMemberStatus.LEFT))
+        t_priv = {"index": 0, "raw": "-1002025864946", "ref": -1002025864946, "url": "https://t.me/+cQxPLyBRxm0wNzM9"}
+        with patch.dict(os.environ, {"FORCE_SUB_REQUEST_TTL_HOURS": "0"}, clear=False):
+            self.assertTrue(run_sync(is_subscribed_to_target(client, 999, t_priv)))
+        self.assertIn(-1002025864946, _join_requests.get(999, {}))
+
+        # 3. When Telegram reports BANNED, purge stale request and reject False
+        client.get_chat_member = AsyncMock(return_value=SimpleNamespace(status=mock_enums.ChatMemberStatus.BANNED))
+        self.assertFalse(run_sync(is_subscribed_to_target(client, 999, t_priv)))
+        self.assertNotIn(-1002025864946, _join_requests.get(999, {}))
+
+        # 4. Persistent DB join_reqs doc stays valid indefinitely when max_age_seconds=0
+        from datetime import datetime, timezone, timedelta
+        db_obj = Database("mongodb://localhost:27017", "test", "files")
+        fake_col = MagicMock()
+        fake_col.find_one = AsyncMock(return_value={"_id": "1", "user_id": 888, "chat_id": -1002025864946, "requested_at": datetime.now(timezone.utc) - timedelta(days=7)})
+        fake_col.delete_one = AsyncMock()
+        db_obj._db = MagicMock()
+        db_obj._db.__getitem__ = MagicMock(return_value=fake_col)
+        self.assertTrue(run_sync(db_obj.has_join_request(888, -1002025864946, max_age_seconds=0)))
+        fake_col.delete_one.assert_not_awaited()
 
     def test_secondary_bot_auth_targets(self):
-        from utils import get_auth_targets, record_secondary_join_req, has_secondary_join_req
+        import time as _t
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from autofilter_bot.bot.force_sub import record_join_request, _join_requests
+        from utils import (
+            _SECONDARY_JOIN_REQUESTS,
+            get_auth_targets,
+            has_secondary_join_req,
+            is_subscribed_to_channel,
+            record_secondary_join_req,
+        )
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
 
         targets = get_auth_targets()
         self.assertIsInstance(targets, list)
 
-        # Test join request memory cache for secondary bot
+        # Secondary join request persists past 300s when TTL=0
+        _SECONDARY_JOIN_REQUESTS.clear()
+        _join_requests.clear()
         record_secondary_join_req(777, -1002025864946)
-        self.assertTrue(has_secondary_join_req(777, -1002025864946))
-        self.assertFalse(has_secondary_join_req(777, -999999999999))
+        _SECONDARY_JOIN_REQUESTS[777][-1002025864946] = _t.time() - 7200  # 2h ago
+        with patch.dict(os.environ, {"FORCE_SUB_REQUEST_TTL_HOURS": "0"}, clear=False):
+            self.assertTrue(has_secondary_join_req(777, -1002025864946))
+            self.assertFalse(has_secondary_join_req(777, -999999999999))
+
+        # Cross-bot fallback: request recorded on Primary Bot is visible to Secondary Bot
+        record_join_request(666, -1004277825107)
+        with patch.dict(os.environ, {"FORCE_SUB_REQUEST_TTL_HOURS": "0"}, clear=False):
+            self.assertTrue(has_secondary_join_req(666, -1004277825107))
+
+        # Secondary LEFT status preserves pending request and passes auth; BANNED purges & blocks
+        bot = MagicMock()
+        bot.get_chat_member = AsyncMock(return_value=SimpleNamespace(status=mock_enums.ChatMemberStatus.LEFT))
+        t_priv = {"index": 0, "raw": "-1002025864946", "ref": -1002025864946, "url": "https://t.me/+x"}
+        with patch.dict(os.environ, {"FORCE_SUB_REQUEST_TTL_HOURS": "0"}, clear=False):
+            self.assertTrue(run_sync(is_subscribed_to_channel(bot, 777, t_priv)))
+        bot.get_chat_member = AsyncMock(return_value=SimpleNamespace(status=mock_enums.ChatMemberStatus.BANNED))
+        self.assertFalse(run_sync(is_subscribed_to_channel(bot, 777, t_priv)))
+        self.assertNotIn(-1002025864946, _SECONDARY_JOIN_REQUESTS.get(777, {}))
 
     def test_group_files_by_title(self):
         from autofilter_bot.bot.autofilter import group_files_by_title

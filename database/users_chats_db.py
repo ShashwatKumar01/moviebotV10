@@ -44,7 +44,7 @@ class Database:
             ),
         )
     
-    async def find_join_req(self, id, chat_id=None, max_age_seconds=300):
+    async def find_join_req(self, id, chat_id=None, max_age_seconds=0):
         filt = {"$or": [{"id": int(id)}, {"user_id": int(id)}]}
         if chat_id:
             filt = {
@@ -56,6 +56,8 @@ class Database:
         doc = await self.req.find_one(filt)
         if not doc:
             return False
+        if max_age_seconds <= 0:
+            return True
         created_at = doc.get("created_at")
         if created_at is None or (time.time() - float(created_at)) > max_age_seconds:
             await self.req.delete_many(filt)

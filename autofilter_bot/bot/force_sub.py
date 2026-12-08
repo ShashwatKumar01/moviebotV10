@@ -48,32 +48,74 @@ def _now_ts() -> float:
     return time.time()
 
 
+def get_force_sub_request_ttl_seconds() -> int:
+    """How long pending join requests stay valid (0 = never expire, matching DiskwalaDl)."""
+    try:
+        hours = float(os.getenv("FORCE_SUB_REQUEST_TTL_HOURS", "0") or "0")
+    except ValueError:
+        hours = 0.0
+    return max(0, int(hours * 3600))
+
+
 def record_join_request(user_id: int, chat_id: int, db: Database | None = None) -> None:
-    """Record that a user requested to join a private chat."""
-    _join_requests.setdefault(int(user_id), {})[int(chat_id)] = _now_ts()
+    """Record that a user requested to join a private chat (in-memory, shared cache, and DB)."""
+    uid = int(user_id)
+    cid = int(chat_id)
+    now = _now_ts()
+    _join_requests.setdefault(uid, {})[cid] = now
+    try:
+        from utils import _SECONDARY_JOIN_REQUESTS
+        _SECONDARY_JOIN_REQUESTS.setdefault(uid, {})[cid] = now
+    except Exception:
+        pass
     if db:
         try:
-            asyncio.create_task(db.save_join_request(user_id, chat_id))
+            asyncio.create_task(db.save_join_request(uid, cid))
         except Exception:
             pass
 
 
-async def has_join_request(user_id: int, chat_id: int, db: Database | None = None, max_age_seconds: int = 300) -> bool:
-    """Check if a join request is on record in memory or in DB within TTL (default 5 min)."""
+async def has_join_request(
+    user_id: int,
+    chat_id: int,
+    db: Database | None = None,
+    max_age_seconds: int | None = None,
+) -> bool:
+    """Check if a still-valid join request exists in Primary or Secondary caches/collections."""
     uid = int(user_id)
     cid = int(chat_id)
+    ttl = get_force_sub_request_ttl_seconds() if max_age_seconds is None else int(max_age_seconds)
     now = _now_ts()
+
     ts = _join_requests.get(uid, {}).get(cid)
     if ts is not None:
-        if (now - ts) <= max_age_seconds:
+        if ttl <= 0 or (now - ts) <= ttl:
             return True
-        else:
-            _join_requests.get(uid, {}).pop(cid, None)
+        _join_requests.get(uid, {}).pop(cid, None)
+
     if db:
-        found = await db.has_join_request(uid, cid, max_age_seconds=max_age_seconds)
+        found = await db.has_join_request(uid, cid, max_age_seconds=ttl)
         if found:
             _join_requests.setdefault(uid, {})[cid] = now
             return True
+
+    # Cross-bot fallback: check Secondary Bot cache + collection in case only Secondary received the update
+    try:
+        from utils import has_secondary_join_req
+        if has_secondary_join_req(uid, cid, max_age_seconds=ttl):
+            _join_requests.setdefault(uid, {})[cid] = now
+            return True
+    except Exception:
+        pass
+
+    try:
+        from database.users_chats_db import db as legacy_db
+        if legacy_db and await legacy_db.find_join_req(uid, cid, max_age_seconds=ttl):
+            _join_requests.setdefault(uid, {})[cid] = now
+            return True
+    except Exception:
+        pass
+
     return False
 
 
@@ -146,12 +188,22 @@ async def get_chat_id_for_target(client: Client, target: dict[str, Any]) -> int 
             return cid
     except Exception:
         pass
+    try:
+        from lazybot import LazyPrincessBot
+        if LazyPrincessBot and getattr(LazyPrincessBot, "is_connected", False):
+            chat = await LazyPrincessBot.get_chat(ref)
+            cid = int(getattr(chat, "id", 0) or 0)
+            if cid:
+                _force_sub_id_cache[raw] = cid
+                return cid
+    except Exception:
+        pass
     return None
 
 
 async def _bot_api_check_member(bot_token: str, chat_ref: int | str, user_id: int) -> str | None:
     """Fallback membership check via Telegram Bot API HTTP (works even with empty Pyrogram peer cache).
-    Returns 'active', 'left', or None if unavailable.
+    Returns 'active', 'banned', 'left', or None if unavailable.
     """
     if not bot_token:
         return None
@@ -168,11 +220,40 @@ async def _bot_api_check_member(bot_token: str, chat_ref: int | str, user_id: in
                 status = str((data.get("result") or {}).get("status") or "").lower()
                 if status in ("creator", "administrator", "member", "restricted"):
                     return "active"
-                if status in ("left", "kicked"):
+                if status == "kicked":
+                    return "banned"
+                if status == "left":
                     return "left"
     except Exception:
         pass
     return None
+
+
+async def purge_join_request_records(user_id: int, chat_id: int, db: Database | None = None) -> None:
+    """Clear join request entries from both bots' in-memory caches and MongoDB collections."""
+    uid_int = int(user_id)
+    cid_int = int(chat_id)
+    _join_requests.get(uid_int, {}).pop(cid_int, None)
+    try:
+        from utils import _SECONDARY_JOIN_REQUESTS
+        _SECONDARY_JOIN_REQUESTS.get(uid_int, {}).pop(cid_int, None)
+    except Exception:
+        pass
+    query_filter = {"$or": [{"user_id": uid_int, "chat_id": cid_int}, {"id": uid_int, "chat_id": cid_int}]}
+    if db:
+        try:
+            await db.join_reqs.delete_many(query_filter)
+        except Exception:
+            pass
+    try:
+        from database.users_chats_db import db as legacy_db
+        if legacy_db and getattr(legacy_db, "req", None):
+            await legacy_db.req.delete_many(query_filter)
+        join_reqs_col = getattr(getattr(legacy_db, "db", None), "join_requests", None)
+        if join_reqs_col:
+            await join_reqs_col.delete_many(query_filter)
+    except Exception:
+        pass
 
 
 async def is_subscribed_to_target(
@@ -181,9 +262,10 @@ async def is_subscribed_to_target(
     target: dict[str, Any],
     db: Database | None = None,
 ) -> bool:
-    """Verify membership for a single target channel.
-    If the user has submitted a join request to a private channel,
-    it immediately counts as VERIFIED!
+    """Verify membership for a single target channel (matching DiskwalaDl logic).
+
+    Active subscribers and users with an unapproved pending join request in private
+    channels both pass. Banned users are always rejected and purged.
     """
     chat_ref = target.get("ref")
     if chat_ref is None:
@@ -195,23 +277,7 @@ async def is_subscribed_to_target(
 
     async def _purge_consumed_req() -> None:
         if cid_int:
-            _join_requests.get(uid_int, {}).pop(cid_int, None)
-            if db:
-                try:
-                    await db.join_reqs.delete_many({"$or": [{"user_id": uid_int, "chat_id": cid_int}, {"id": uid_int, "chat_id": cid_int}]})
-                except Exception:
-                    pass
-            try:
-                from database.users_chats_db import db as legacy_db
-                if legacy_db and getattr(legacy_db, "req", None):
-                    await legacy_db.req.delete_many({"$or": [{"id": uid_int, "chat_id": cid_int}, {"user_id": uid_int, "chat_id": cid_int}]})
-            except Exception:
-                pass
-            try:
-                from utils import _SECONDARY_JOIN_REQUESTS
-                _SECONDARY_JOIN_REQUESTS.get(uid_int, {}).pop(cid_int, None)
-            except Exception:
-                pass
+            await purge_join_request_records(uid_int, cid_int, db)
 
     pyrogram_error = False
     try:
@@ -219,9 +285,11 @@ async def is_subscribed_to_target(
         if m.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
             await _purge_consumed_req()
             return True
-        if m.status in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
+        if m.status == ChatMemberStatus.BANNED:
+            # Banned users must never regain access through a stale join request.
             await _purge_consumed_req()
             return False
+        # Status is LEFT -> do NOT purge; check pending join request below.
     except UserNotParticipant:
         pass
     except Exception as exc:
@@ -234,7 +302,7 @@ async def is_subscribed_to_target(
                 if m.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
                     await _purge_consumed_req()
                     return True
-                if m.status in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
+                if m.status == ChatMemberStatus.BANNED:
                     await _purge_consumed_req()
                     return False
                 pyrogram_error = False
@@ -253,11 +321,14 @@ async def is_subscribed_to_target(
             if res == "active":
                 await _purge_consumed_req()
                 return True
+            if res == "banned":
+                await _purge_consumed_req()
+                return False
             if res == "left":
                 break
 
-    # Not joined yet: check if user has an active pending join request within 5 minutes
-    if cid_int and await has_join_request(uid_int, cid_int, db, max_age_seconds=300):
+    # Not a full member yet: pending join request in private channels counts as authorized
+    if cid_int and await has_join_request(uid_int, cid_int, db):
         return True
 
     return False
@@ -448,10 +519,10 @@ async def send_force_sub_prompt_callback(
         f"👋 **Hello {name}!**\n\n"
         "⚠️ **Access Restricted — Channel Join Required!**\n"
         "To view details and download files for this movie / series, "
-        "please join our channel(s) below, then tap **🔄 Refresh / Try Again**!\n\n"
+        "please join or send a join request to our channel(s) below, then tap **🔄 Refresh / Try Again**!\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
         "⚠️ **फाइल्स डाउनलोड करने के लिए चैनल जॉइन करना अनिवार्य है!**\n"
-        "डाउनलोड लिंक पाने के लिए कृपया नीचे दिए गए चैनल को जॉइन करें, "
+        "डाउनलोड लिंक पाने के लिए कृपया नीचे दिए गए चैनल को जॉइन करें या जॉइन रिक्वेस्ट भेजें, "
         "फिर **🔄 Refresh / Try Again** पर क्लिक करें!"
     )
 
@@ -482,24 +553,30 @@ def register_force_sub_handlers(app: Client, config: Config, db: Database) -> No
 
     @app.on_chat_member_updated()
     async def cb_chat_member_updated(client: Client, update) -> None:
-        """Purge join request when user leaves, joins, or is banned."""
+        """Purge join request when user is approved, banned, or leaves after having joined."""
         try:
             user = getattr(update, "from_user", None)
             new_member = getattr(update, "new_chat_member", None)
+            old_member = getattr(update, "old_chat_member", None)
+            new_status = getattr(new_member, "status", None)
+            old_status = getattr(old_member, "status", None)
+            should_purge = (
+                new_status == ChatMemberStatus.BANNED
+                or new_status not in (None, ChatMemberStatus.LEFT, ChatMemberStatus.BANNED)
+                or (
+                    old_status not in (None, ChatMemberStatus.LEFT, ChatMemberStatus.BANNED)
+                    and new_status == ChatMemberStatus.LEFT
+                )
+            )
+            if not should_purge:
+                return
             user_id = getattr(getattr(new_member, "user", None), "id", None) or getattr(user, "id", None)
             chat = getattr(update, "chat", None)
             if not user_id or not chat:
                 return
-            _join_requests.get(int(user_id), {}).pop(int(chat.id), None)
-            if db:
-                await db.join_reqs.delete_many({
-                    "$or": [
-                        {"id": int(user_id), "chat_id": int(chat.id)},
-                        {"user_id": int(user_id), "chat_id": int(chat.id)},
-                    ]
-                })
+            await purge_join_request_records(int(user_id), int(chat.id), db)
             logger.info("Cleared join request for %s in chat %s on member update (%s)",
-                        user_id, chat.id, getattr(new_member, "status", "unknown"))
+                        user_id, chat.id, new_status or "unknown")
         except Exception as exc:
             logger.warning("Error in cb_chat_member_updated: %s", exc)
 

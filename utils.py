@@ -56,18 +56,55 @@ class temp(object):
 
 # In-memory fast cache for secondary bot join requests: user_id -> {chat_id: timestamp}
 _SECONDARY_JOIN_REQUESTS: dict = {}
+_SECONDARY_ID_CACHE: dict = {}
+
+
+def _get_force_sub_request_ttl() -> int:
+    """How long pending join requests count as verified (0 = never expire, matching DiskwalaDl)."""
+    try:
+        hours = float(os.environ.get("FORCE_SUB_REQUEST_TTL_HOURS", "0") or "0")
+    except ValueError:
+        hours = 0.0
+    return max(0, int(hours * 3600))
+
 
 def record_secondary_join_req(user_id: int, chat_id: int) -> None:
-    _SECONDARY_JOIN_REQUESTS.setdefault(int(user_id), {})[int(chat_id)] = _time.time()
+    uid = int(user_id)
+    cid = int(chat_id)
+    now = _time.time()
+    _SECONDARY_JOIN_REQUESTS.setdefault(uid, {})[cid] = now
+    try:
+        import sys
+        p_fsub = sys.modules.get("autofilter_bot.bot.force_sub")
+        if p_fsub is not None and hasattr(p_fsub, "_join_requests"):
+            p_fsub._join_requests.setdefault(uid, {})[cid] = now
+    except Exception:
+        pass
 
-def has_secondary_join_req(user_id: int, chat_id: int, max_age_seconds: float = 300) -> bool:
-    ts = (_SECONDARY_JOIN_REQUESTS.get(int(user_id)) or {}).get(int(chat_id))
-    if ts is None:
-        return False
-    if (_time.time() - ts) > max_age_seconds:
-        _SECONDARY_JOIN_REQUESTS.get(int(user_id), {}).pop(int(chat_id), None)
-        return False
-    return True
+
+def has_secondary_join_req(user_id: int, chat_id: int, max_age_seconds: float | None = None) -> bool:
+    uid = int(user_id)
+    cid = int(chat_id)
+    ttl = _get_force_sub_request_ttl() if max_age_seconds is None else float(max_age_seconds)
+    now = _time.time()
+
+    ts = (_SECONDARY_JOIN_REQUESTS.get(uid) or {}).get(cid)
+    if ts is not None:
+        if ttl <= 0 or (now - ts) <= ttl:
+            return True
+        _SECONDARY_JOIN_REQUESTS.get(uid, {}).pop(cid, None)
+
+    try:
+        import sys
+        p_fsub = sys.modules.get("autofilter_bot.bot.force_sub")
+        if p_fsub is not None and hasattr(p_fsub, "_join_requests"):
+            p_ts = (p_fsub._join_requests.get(uid) or {}).get(cid)
+            if p_ts is not None and (ttl <= 0 or (now - p_ts) <= ttl):
+                _SECONDARY_JOIN_REQUESTS.setdefault(uid, {})[cid] = now
+                return True
+    except Exception:
+        pass
+    return False
 
 def get_auth_targets():
     from info import AUTH_CHANNELS, AUTH_CHANNEL_INVITE_URLS
@@ -124,11 +161,41 @@ async def _secondary_bot_api_check_member(bot_token, chat_ref, user_id):
                 status = str((data.get("result") or {}).get("status") or "").lower()
                 if status in ("creator", "administrator", "member", "restricted"):
                     return "active"
-                if status in ("left", "kicked"):
+                if status == "kicked":
+                    return "banned"
+                if status == "left":
                     return "left"
     except Exception:
         pass
     return None
+
+
+async def _find_primary_collection_join_req(user_id: int, chat_id: int, max_age_seconds: int) -> bool:
+    """Also check Primary Bot's MongoDB join_requests collection so either bot shares requests."""
+    try:
+        join_reqs_col = getattr(getattr(db, "db", None), "join_requests", None)
+        if not join_reqs_col:
+            return False
+        doc = await join_reqs_col.find_one({
+            "$or": [
+                {"user_id": int(user_id), "chat_id": int(chat_id)},
+                {"id": int(user_id), "chat_id": int(chat_id)},
+            ]
+        })
+        if not doc:
+            return False
+        if max_age_seconds <= 0:
+            return True
+        from datetime import datetime, timezone
+        req_at = doc.get("requested_at")
+        if req_at and isinstance(req_at, datetime):
+            if req_at.tzinfo is None:
+                req_at = req_at.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - req_at).total_seconds() <= max_age_seconds:
+                return True
+        return False
+    except Exception:
+        return False
 
 
 async def is_subscribed_to_channel(bot, user_id, target):
@@ -136,19 +203,36 @@ async def is_subscribed_to_channel(bot, user_id, target):
     if ref is None:
         return True
 
+    raw_key = target.get("raw") or str(ref)
     chat_id = None
     if isinstance(ref, int):
         chat_id = ref
+    elif raw_key in _SECONDARY_ID_CACHE:
+        chat_id = _SECONDARY_ID_CACHE[raw_key]
     else:
-        try:
-            chat = await bot.get_chat(ref)
-            chat_id = int(chat.id)
-        except Exception:
-            pass
+        for client_app in (bot, getattr(temp, "PRIMARY_APP", None)):
+            if not client_app or not getattr(client_app, "is_connected", False):
+                continue
+            try:
+                chat = await client_app.get_chat(ref)
+                cid = int(getattr(chat, "id", 0) or 0)
+                if cid:
+                    chat_id = cid
+                    _SECONDARY_ID_CACHE[raw_key] = cid
+                    break
+            except Exception:
+                pass
 
     async def _purge_sec_req():
         if chat_id:
             _SECONDARY_JOIN_REQUESTS.get(int(user_id), {}).pop(int(chat_id), None)
+            try:
+                import sys
+                p_fsub = sys.modules.get("autofilter_bot.bot.force_sub")
+                if p_fsub is not None and hasattr(p_fsub, "_join_requests"):
+                    p_fsub._join_requests.get(int(user_id), {}).pop(int(chat_id), None)
+            except Exception:
+                pass
             try:
                 await db.req.delete_many({
                     "$or": [
@@ -158,31 +242,43 @@ async def is_subscribed_to_channel(bot, user_id, target):
                 })
             except Exception:
                 pass
+            try:
+                join_reqs_col = getattr(getattr(db, "db", None), "join_requests", None)
+                if join_reqs_col:
+                    await join_reqs_col.delete_many({
+                        "$or": [
+                            {"id": int(user_id), "chat_id": int(chat_id)},
+                            {"user_id": int(user_id), "chat_id": int(chat_id)},
+                        ]
+                    })
+            except Exception:
+                pass
 
-    # 1. Direct membership check via Pyrogram
+    # 1. Direct membership check via Pyrogram (matching DiskwalaDl)
     pyrogram_error = False
     try:
         user = await bot.get_chat_member(ref, user_id)
         if user.status not in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
             await _purge_sec_req()
             return True
-        if user.status in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
+        if user.status == enums.ChatMemberStatus.BANNED:
+            # Banned users must never regain access through a stale join request.
             await _purge_sec_req()
             return False
+        # LEFT -> do NOT purge; check pending join request below.
     except UserNotParticipant:
         pass
     except Exception as exc:
         pyrogram_error = True
         logger.warning(f"Secondary get_chat_member fallback for {user_id} in {ref}: {exc}")
         try:
-            from utils import temp
             p_app = getattr(temp, "PRIMARY_APP", None)
             if p_app and getattr(p_app, "is_connected", False):
                 u_p = await p_app.get_chat_member(ref, user_id)
                 if u_p.status not in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
                     await _purge_sec_req()
                     return True
-                if u_p.status in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
+                if u_p.status == enums.ChatMemberStatus.BANNED:
                     await _purge_sec_req()
                     return False
                 pyrogram_error = False
@@ -201,14 +297,20 @@ async def is_subscribed_to_channel(bot, user_id, target):
             if res == "active":
                 await _purge_sec_req()
                 return True
+            if res == "banned":
+                await _purge_sec_req()
+                return False
             if res == "left":
                 break
 
-    # 2. Check if pending join request exists
+    # 2. Check if an unapproved pending join request exists in memory or DB (no expiry when TTL=0)
     if chat_id:
-        if has_secondary_join_req(user_id, chat_id):
+        ttl = _get_force_sub_request_ttl()
+        if has_secondary_join_req(user_id, chat_id, max_age_seconds=ttl):
             return True
-        if await db.find_join_req(user_id, chat_id):
+        if await db.find_join_req(user_id, chat_id, max_age_seconds=ttl):
+            return True
+        if await _find_primary_collection_join_req(user_id, chat_id, max_age_seconds=ttl):
             return True
 
     return False
