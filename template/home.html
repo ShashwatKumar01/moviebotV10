@@ -60,9 +60,13 @@
             padding: 2rem 1.25rem; flex: 1;
         }
         .ad-slot {
-            display: flex; justify-content: center; align-items: center;
-            margin: 1rem auto; width: 100%; overflow: hidden;
+            display: flex; align-items: center;
+            margin: 1rem auto; width: 100%; max-width: 100%;
+            overflow-x: auto; overflow-y: hidden;
+            -webkit-overflow-scrolling: touch;
+            border-radius: 10px;
         }
+        .ad-slot > * { margin: 0 auto; }
         .ad-slot:empty { display: none; margin: 0; }
         .hero {
             background: radial-gradient(circle at top right, rgba(59, 130, 246, 0.14), transparent 55%), var(--bg-card);

@@ -727,19 +727,24 @@
             .plyr--video [data-plyr="download"] {
                 display: none !important;
             }
-            .ad-slot {
-                display: flex;
-                justify-content: center;
-                align-items: center;
-                width: 100%;
-                margin: 0.85rem auto;
-                overflow: hidden;
-                border-radius: 10px;
-            }
-            .ad-slot:empty {
-                display: none;
-                margin: 0;
-            }
+        }
+        .ad-slot {
+            display: flex;
+            align-items: center;
+            width: 100%;
+            max-width: 100%;
+            margin: 0.85rem auto;
+            overflow-x: auto;
+            overflow-y: hidden;
+            -webkit-overflow-scrolling: touch;
+            border-radius: 10px;
+        }
+        .ad-slot > * {
+            margin: 0 auto;
+        }
+        .ad-slot:empty {
+            display: none;
+            margin: 0;
         }
     </style>
     {{AD_HEAD_SCRIPT}}

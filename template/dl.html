@@ -347,12 +347,17 @@
         }
         .ad-slot {
             display: flex;
-            justify-content: center;
             align-items: center;
             width: 100%;
+            max-width: 100%;
             margin: 0.85rem auto;
-            overflow: hidden;
+            overflow-x: auto;
+            overflow-y: hidden;
+            -webkit-overflow-scrolling: touch;
             border-radius: 10px;
+        }
+        .ad-slot > * {
+            margin: 0 auto;
         }
         .ad-slot:empty {
             display: none;
