@@ -5,15 +5,16 @@ import asyncio
 from Script import script
 from pyrogram import Client, filters, enums
 from pyrogram.errors import ChatAdminRequired, FloodWait
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from database.ia_filterdb import Media, get_file_details, unpack_new_file_id
 from database.users_chats_db import db
 from info import *
-from utils import get_settings, get_size, is_subscribed, save_group_settings, temp, format_file_caption
+from utils import get_settings, get_size, is_subscribed, has_auth_channels, save_group_settings, temp, format_file_caption
 from database.connections_mdb import active_connection
 import pytz
 import datetime
 from utils import get_seconds, get_tutorial, get_shortlink
+from util import ad_gate, runtime_config
 from database.users_chats_db import db 
 from pyrogram.errors.exceptions.bad_request_400 import MessageTooLong
 import re
@@ -22,6 +23,263 @@ import base64
 logger = logging.getLogger(__name__)
 
 BATCH_FILES = {}
+
+
+async def _send_single_media_to_user(client, user_id: int, file_id: str, protect: bool = False):
+    files_ = await get_file_details(file_id)
+    if not files_:
+        return False
+    files = files_[0]
+    title = files.file_name
+    size = get_size(files.file_size)
+    f_caption = format_file_caption(title, size, files.caption)
+    button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
+    keyboard = InlineKeyboardMarkup([[button]])
+    lazy_file = await client.send_cached_media(
+        chat_id=user_id,
+        file_id=file_id,
+        caption=f_caption,
+        reply_markup=keyboard,
+        protect_content=protect,
+    )
+    btnl = [[InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')]]
+    lzzz = await client.send_message(
+        chat_id=user_id,
+        text="<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
+    )
+
+    async def _auto_cleanup():
+        await asyncio.sleep(900)
+        try:
+            await lazy_file.delete()
+            await lzzz.edit_text(
+                "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",
+                reply_markup=InlineKeyboardMarkup(btnl),
+            )
+        except Exception:
+            pass
+
+    asyncio.create_task(_auto_cleanup())
+    return True
+
+
+async def _send_all_files_to_user(client, user_id: int, files, protect: bool = False):
+    filesarr = []
+    for file in files:
+        fid = file.file_id
+        files_ = await get_file_details(fid)
+        if not files_:
+            continue
+        files1 = files_[0]
+        title = ' '.join(filter(lambda x: not x.startswith('[') and not x.startswith('@'), files1.file_name.split()))
+        size = get_size(files1.file_size)
+        f_caption = format_file_caption(title, size, files1.caption)
+        msg = await client.send_cached_media(
+            chat_id=user_id,
+            file_id=fid,
+            caption=f_caption,
+            protect_content=protect,
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{fid}')],
+                [InlineKeyboardButton('↗️ Share File', url=f'https://t.me/share/url?url=https%3A%2F%2Ft.me%2F{str(temp.U_NAME or "").strip().lstrip("@")}%3Fstart%3Dfiles_{fid}&text=Download%20File')],
+            ]),
+        )
+        filesarr.append(msg)
+    k = await client.send_message(
+        chat_id=user_id,
+        text="<b>❗️ <u>ɪᴍᴘᴏʀᴛᴀɴᴛ</u> ❗️</b>\n\n<b>ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>10 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
+    )
+
+    async def _auto_cleanup_all():
+        await asyncio.sleep(600)
+        for x in filesarr:
+            try:
+                await x.delete()
+            except Exception:
+                pass
+        try:
+            await k.edit_text("<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ.</b>")
+        except Exception:
+            pass
+
+    asyncio.create_task(_auto_cleanup_all())
+
+
+async def _deliver_batch(client, message_or_query, user_id: int, batch_id: str):
+    reply_fn = message_or_query.message.reply_text if isinstance(message_or_query, CallbackQuery) else message_or_query.reply
+    sts = await reply_fn("Please wait")
+    msgs = BATCH_FILES.get(batch_id)
+    if not msgs:
+        file = await client.download_media(batch_id)
+        try:
+            with open(file) as file_data:
+                msgs = json.loads(file_data.read())
+        except Exception:
+            await sts.edit("FAILED")
+            return await client.send_message(LOG_CHANNEL, "UNABLE TO OPEN FILE.")
+        os.remove(file)
+        BATCH_FILES[batch_id] = msgs
+    for msg in msgs:
+        title = msg.get("title")
+        size = get_size(int(msg.get("size", 0)))
+        f_caption = format_file_caption(title, size, msg.get("caption", ""), template=BATCH_FILE_CAPTION)
+        try:
+            await client.send_cached_media(
+                chat_id=user_id,
+                file_id=msg.get("file_id"),
+                caption=f_caption,
+                protect_content=msg.get('protect', False),
+            )
+        except FloodWait as e:
+            await asyncio.sleep(e.x)
+            logger.warning(f"Floodwait of {e.x} sec.")
+            await client.send_cached_media(
+                chat_id=user_id,
+                file_id=msg.get("file_id"),
+                caption=f_caption,
+                protect_content=msg.get('protect', False),
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton('▶ Stream Online', callback_data=f"generate_stream_link:{msg.get('file_id')}")],
+                    [InlineKeyboardButton('📌 ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇꜱ ᴄʜᴀɴɴᴇʟ 📌', url='https://t.me/imoviesmagic')],
+                ]),
+            )
+        except Exception as e:
+            logger.warning(e, exc_info=True)
+            continue
+        await asyncio.sleep(1)
+    await sts.delete()
+
+
+async def _deliver_dstore(client, message_or_query, chat_id: int, b_string: str):
+    reply_fn = message_or_query.message.reply_text if isinstance(message_or_query, CallbackQuery) else message_or_query.reply
+    sts = await reply_fn("Please wait")
+    decoded = (base64.urlsafe_b64decode(b_string + "=" * (-len(b_string) % 4))).decode("ascii")
+    try:
+        f_msg_id, l_msg_id, f_chat_id, protect = decoded.split("_", 3)
+    except Exception:
+        f_msg_id, l_msg_id, f_chat_id = decoded.split("_", 2)
+        protect = "/pbatch" if PROTECT_CONTENT else "batch"
+    async for msg in client.iter_messages(int(f_chat_id), int(l_msg_id), int(f_msg_id)):
+        if msg.media:
+            media = getattr(msg, msg.media.value)
+            file_name = getattr(media, 'file_name', '')
+            file_size = get_size(getattr(media, 'file_size', 0) or 0)
+            f_caption = format_file_caption(
+                file_name,
+                file_size,
+                getattr(msg, 'caption', ''),
+                template=BATCH_FILE_CAPTION,
+            )
+            try:
+                await msg.copy(chat_id, caption=f_caption, protect_content=(protect == "/pbatch"))
+            except FloodWait as e:
+                await asyncio.sleep(e.x)
+                await msg.copy(chat_id, caption=f_caption, protect_content=(protect == "/pbatch"))
+            except Exception as e:
+                logger.exception(e)
+                continue
+        elif msg.empty:
+            continue
+        else:
+            try:
+                await msg.copy(chat_id, protect_content=(protect == "/pbatch"))
+            except FloodWait as e:
+                await asyncio.sleep(e.x)
+                await msg.copy(chat_id, protect_content=(protect == "/pbatch"))
+            except Exception as e:
+                logger.exception(e)
+                continue
+        await asyncio.sleep(1)
+    await sts.delete()
+
+
+async def send_ad_gate_prompt(client, user_id: int, mention: str, target_type: str, target_id: str, protect: bool = False):
+    bot_uname = str(temp.U_NAME or "").strip().lstrip("@")
+    gate_url = ad_gate.build_gate_url(
+        target_type,
+        target_id,
+        file_bot_username=bot_uname,
+        user_id=user_id,
+        protect=protect,
+    )
+    timer_s = runtime_config.get_ads_timer_seconds()
+    details_line = ""
+    if target_type in ("file", "files"):
+        try:
+            files_ = await get_file_details(target_id)
+            if files_:
+                fobj = files_[0]
+                details_line = (
+                    f"\n🎁 <b>File:</b> <code>{fobj.file_name}</code>"
+                    f"\n📦 <b>Size:</b> <code>{get_size(fobj.file_size)}</code>\n"
+                )
+        except Exception:
+            pass
+
+    text = (
+        f"👋 <b>Hey {mention}!</b>\n"
+        f"{details_line}\n"
+        f"⚡ <b>Quick 1-Step Unlock ({timer_s}s):</b>\n"
+        "Tap the button below to generate your direct bot file link.\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━\n"
+        f"⚡ <b>तेज़ 1-स्टेप अनलॉक ({timer_s}s):</b>\n"
+        "नीचे दिए गए बटन पर क्लिक करें और तुरंत अपनी मूवी फाइल पाएं!"
+    )
+    await client.send_message(
+        chat_id=user_id,
+        text=text,
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton(f"🚀 Unlock & Get File ({timer_s}s)", url=gate_url)
+        ]]),
+        parse_mode=enums.ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+async def deliver_unlocked_token_payload(client, message_or_query, tok: dict) -> bool:
+    """Deliver the file/bundle represented by a redeemed `go_<unlock_id>` token."""
+    user = message_or_query.from_user
+    user_id = int(user.id)
+    target_type = str(tok.get("target_type") or "file")
+    target_id = str(tok.get("target_id") or "")
+    protect = bool(tok.get("protect"))
+
+    if target_type == "test":
+        await client.send_message(
+            chat_id=user_id,
+            text=(
+                "✅ <b>1-Page Ad Gate Test Verified!</b>\n\n"
+                "Your verification deep link worked smoothly and delivered back to the bot."
+            ),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        if target_id and target_id != "demo":
+            await _send_single_media_to_user(client, user_id, target_id, protect=protect)
+        return True
+
+    if target_type in ("file", "files"):
+        delivered = await _send_single_media_to_user(client, user_id, target_id, protect=protect)
+        if not delivered:
+            await client.send_message(chat_id=user_id, text="❌ Requested file was not found in database.")
+        return delivered
+
+    if target_type == "allfiles":
+        files = temp.GETALL.get(target_id)
+        if not files:
+            await client.send_message(chat_id=user_id, text="<b><i>ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !</i></b>", parse_mode=enums.ParseMode.HTML)
+            return False
+        await _send_all_files_to_user(client, user_id, files, protect=protect)
+        return True
+
+    if target_type == "batch":
+        await _deliver_batch(client, message_or_query, user_id, target_id)
+        return True
+
+    if target_type == "dstore":
+        await _deliver_dstore(client, message_or_query, user_id, target_id)
+        return True
+
+    return False
 
 @Client.on_message(filters.command("start") & filters.incoming)
 async def start(client, message):
@@ -87,8 +345,8 @@ async def start(client, message):
         )
         return
 
-    # Force-Subscription Check: Only gates file delivery deep links (e.g. /start file_..., /start BATCH-...)
-    if (AUTH_CHANNELS or AUTH_CHANNEL) and not await is_subscribed(client, message):
+    # Force-Subscription Check: Only gates file delivery deep links (e.g. /start file_..., /start BATCH-..., /start go_...)
+    if has_auth_channels() and not await is_subscribed(client, message):
         from utils import get_missing_auth_channels, build_auth_channels_markup
         missing = await get_missing_auth_channels(client, message.from_user.id)
         if missing:
@@ -127,263 +385,112 @@ async def start(client, message):
     except:
         file_id = data
         pre = ""
+
+    # Unlocked via 1-Page Ad Gate (/start go_<unlock_id>)
+    if pre == "go":
+        status, tok = await ad_gate.consume_unlock_token(file_id, message.from_user.id)
+        if status != "ok" or not tok:
+            err_msg = (
+                "⚠️ This unlock link belongs to another user. Please request your own link."
+                if status == "mismatch"
+                else "⏰ This unlock link has expired or was already used. Please open the file button again."
+            )
+            return await message.reply_text(err_msg)
+        if runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
+            await runtime_config.grant_verify_pass(message.from_user.id)
+        await deliver_unlocked_token_payload(client, message, tok)
+        return
+
+    user_id = message.from_user.id
+    needs_ad_gate = await ad_gate.should_gate_request(user_id, admin_ids=ADMINS)
+
     if data.split("-", 1)[0] == "BATCH":
-        sts = await message.reply("Please wait")
-        file_id = data.split("-", 1)[1]
-        msgs = BATCH_FILES.get(file_id)
-        if not msgs:
-            file = await client.download_media(file_id)
-            try: 
-                with open(file) as file_data:
-                    msgs=json.loads(file_data.read())
-            except:
-                await sts.edit("FAILED")
-                return await client.send_message(LOG_CHANNEL, "UNABLE TO OPEN FILE.")
-            os.remove(file)
-            BATCH_FILES[file_id] = msgs
-        for msg in msgs:
-            title = msg.get("title")
-            size = get_size(int(msg.get("size", 0)))
-            f_caption = format_file_caption(title, size, msg.get("caption", ""), template=BATCH_FILE_CAPTION)
-            try:
-                await client.send_cached_media(
-                    chat_id=message.from_user.id,
-                    file_id=msg.get("file_id"),
-                    caption=f_caption,
-                    protect_content=msg.get('protect', False),
-                    )
-            except FloodWait as e:
-                await asyncio.sleep(e.x)
-                logger.warning(f"Floodwait of {e.x} sec.")
-                await client.send_cached_media(
-                    chat_id=message.from_user.id,
-                    file_id=msg.get("file_id"),
-                    caption=f_caption,
-                    protect_content=msg.get('protect', False),
-                    reply_markup=InlineKeyboardMarkup(
-                        [
-                            [
-                                InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}'),
-                            ],
-                            [
-                                InlineKeyboardButton('📌 ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇꜱ ᴄʜᴀɴɴᴇʟ 📌', url=f'https://t.me/imoviesmagic')
-                            ]
-                        ]
-                    )
-                    )
-            except Exception as e:
-                logger.warning(e, exc_info=True)
-                continue
-            await asyncio.sleep(1) 
-        await sts.delete()
+        batch_id = data.split("-", 1)[1]
+        if needs_ad_gate:
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "batch", batch_id)
+        await _deliver_batch(client, message, user_id, batch_id)
         return
     elif data.split("-", 1)[0] == "DSTORE":
-        sts = await message.reply("Please wait")
         b_string = data.split("-", 1)[1]
-        decoded = (base64.urlsafe_b64decode(b_string + "=" * (-len(b_string) % 4))).decode("ascii")
-        try:
-            f_msg_id, l_msg_id, f_chat_id, protect = decoded.split("_", 3)
-        except:
-            f_msg_id, l_msg_id, f_chat_id = decoded.split("_", 2)
-            protect = "/pbatch" if PROTECT_CONTENT else "batch"
-        diff = int(l_msg_id) - int(f_msg_id)
-        async for msg in client.iter_messages(int(f_chat_id), int(l_msg_id), int(f_msg_id)):
-            if msg.media:
-                media = getattr(msg, msg.media.value)
-                file_name = getattr(media, 'file_name', '')
-                file_size = get_size(getattr(media, 'file_size', 0) or 0)
-                f_caption = format_file_caption(
-                    file_name,
-                    file_size,
-                    getattr(msg, 'caption', ''),
-                    template=BATCH_FILE_CAPTION,
-                )
-                try:
-                    await msg.copy(message.chat.id, caption=f_caption, protect_content=True if protect == "/pbatch" else False)
-                except FloodWait as e:
-                    await asyncio.sleep(e.x)
-                    await msg.copy(message.chat.id, caption=f_caption, protect_content=True if protect == "/pbatch" else False)
-                except Exception as e:
-                    logger.exception(e)
-                    continue
-            elif msg.empty:
-                continue
-            else:
-                try:
-                    await msg.copy(message.chat.id, protect_content=True if protect == "/pbatch" else False)
-                except FloodWait as e:
-                    await asyncio.sleep(e.x)
-                    await msg.copy(message.chat.id, protect_content=True if protect == "/pbatch" else False)
-                except Exception as e:
-                    logger.exception(e)
-                    continue
-            await asyncio.sleep(1) 
-        return await sts.delete()
-    
-    if data.startswith("sendfiles"):
-        try:
-            userid = message.from_user.id if message.from_user else None
-            chat_id = int("-" + file_id.split("-")[1])
-
-            ghost_url = await get_shortlink(chat_id, f"https://telegram.me/{temp.U_NAME}?start=allfiles_{file_id}")
-
-            client_msg = await client.send_message(
-                chat_id=userid,
-                text=f"👋 Hey {message.from_user.mention}\n\nDownload Link Generated ✔, Kindly click on download button below 👇 .\n\n",
-                reply_markup=InlineKeyboardMarkup(
-                    [
-                        [
-                            InlineKeyboardButton('📁 ᴅᴏᴡɴʟᴏᴀᴅ 📁', url=ghost_url)
-                        ],
-                        [
-                            InlineKeyboardButton('🎉 ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ : ʀᴇᴍᴏᴠᴇ ᴀᴅꜱ 🎊', callback_data="seeplans")
-                        ]
-                    ]
-                )
-            )
-
-            await asyncio.sleep(1800)
-            await client_msg.edit("<b>ʏᴏᴜʀ ᴍᴇꜱꜱᴀɢᴇ ɪꜱ ᴅᴇʟᴇᴛᴇᴅ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ.</b>")
-            return
-        except Exception as e:
-            print(f"Error handling sendfiles: {e}")
-
-    elif data.startswith("short"):         
-        user_id = message.from_user.id
-        chat_id = temp.SHORT.get(user_id)
-        files_ = await get_file_details(file_id)
-        files = files_[0]
-        ghost = await get_shortlink(chat_id, f"https://telegram.me/{temp.U_NAME}?start=file_{file_id}")
-        k = await client.send_message(
-            chat_id=user_id,
-            text=f"🫂 ʜᴇʏ {message.from_user.mention}\n\n✅ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴅᴏᴡɴʟᴏᴀᴅ ʙᴜᴛᴛᴏɴ.\n\n🎁 ꜰɪʟᴇ ɴᴀᴍᴇ : <code>{files.file_name}</code> \n\n⚕ ꜰɪʟᴇ ꜱɪᴢᴇ : <code>{get_size(files.file_size)}</code>\n\n",
-            reply_markup=InlineKeyboardMarkup(
-                [[
-                    InlineKeyboardButton('📁 ᴅᴏᴡɴʟᴏᴀᴅ 📁', url=ghost)
-                ],[
-                    InlineKeyboardButton('✨ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ : ʀᴇᴍᴏᴠᴇ ᴀᴅꜱ ✨', callback_data="seeplans")
-                ]]
-            )
-        )
-        await asyncio.sleep(600)
-        await k.edit("<b>ʏᴏᴜʀ ᴍᴇꜱꜱᴀɢᴇ ɪꜱ ᴅᴇʟᴇᴛᴇᴅ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ.</b>")
+        if needs_ad_gate:
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "dstore", b_string)
+        await _deliver_dstore(client, message, message.chat.id, b_string)
         return
-    
-    elif data.startswith("all"):
-        # print('Help lazy bhai ! i am hit')
+
+    if data.startswith("sendfiles"):
+        if needs_ad_gate:
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "allfiles", file_id)
         files = temp.GETALL.get(file_id)
         if not files:
             return await message.reply('<b><i>ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !</b></i>')
-        filesarr = []
-        for file in files:
-            file_id = file.file_id
-            files_ = await get_file_details(file_id)
-            files1 = files_[0]
-            title = ' '.join(filter(lambda x: not x.startswith('[') and not x.startswith('@'), files1.file_name.split()))
-            size = get_size(files1.file_size)
-            f_caption = format_file_caption(title, size, files1.caption)
-            
-            msg = await client.send_cached_media(
-                chat_id=message.from_user.id,
-                file_id=file_id,
-                caption=f_caption,
-                protect_content=True if pre == 'filep' else False,
-                reply_markup=InlineKeyboardMarkup(
-            [
-             [
-              InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}'),
-             ],
-             [
-              InlineKeyboardButton('↗️ Share File', url=f'https://t.me/share/url?url=https%3A%2F%2Ft.me%2F{str(temp.U_NAME or "").strip().lstrip("@")}%3Fstart%3Dfiles_{file_id}&text=Download%20File'),
-             ]
-            ]
-        )
-    )
-            filesarr.append(msg)
-        k = await client.send_message(chat_id = message.from_user.id, text=f"<b>❗️ <u>ɪᴍᴘᴏʀᴛᴀɴᴛ</u> ❗️</b>\n\n<b>ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>10 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>")
-        await asyncio.sleep(600)
-        for x in filesarr:
-            await x.delete()
-        await k.edit_text("<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ.</b>")
+        await _send_all_files_to_user(client, user_id, files, protect=(pre == 'filep'))
         return
-    elif data.startswith("files"):
-        # print('file is asking again to bypass url shortner')
-        user_id = message.from_user.id
-        chat_id = temp.SHORT.get(user_id)
-        settings = await get_settings(chat_id) if chat_id is not None else {}
-        if chat_id is not None and not await db.has_prime_status(user_id) and settings.get('url_mode'):
-            files_ = await get_file_details(file_id)
-            files = files_[0]
-            generatedurl = await get_shortlink(chat_id, f"https://telegram.me/{temp.U_NAME}?start=file_{file_id}")
-            k = await client.send_message(chat_id=message.from_user.id,text=f"🫂 ʜᴇʏ {message.from_user.mention}\n\n✅ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴅᴏᴡɴʟᴏᴀᴅ ʙᴜᴛᴛᴏɴ.\n\n🎁 ꜰɪʟᴇ ɴᴀᴍᴇ : <code>{files.file_name}</code> \n\n⚕ ꜰɪʟᴇ ꜱɪᴢᴇ : <code>{get_size(files.file_size)}</code>\n\n", reply_markup=InlineKeyboardMarkup(
-                    [
-                        [
-                            InlineKeyboardButton('📁 ᴅᴏᴡɴʟᴏᴀᴅ 📁', url=generatedurl)
-                        ],[
-                            InlineKeyboardButton('✨ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ : ʀᴇᴍᴏᴠᴇ ᴀᴅꜱ ✨', callback_data="seeplans")                            
-                        ]
-                    ]
-                )
-            )
-            await asyncio.sleep(600)
-            await k.edit("<b>ʏᴏᴜʀ ᴍᴇꜱꜱᴀɢᴇ ɪꜱ ᴅᴇʟᴇᴛᴇᴅ !\nᴋɪɴᴅʟʏ ꜱᴇᴀʀᴄʜ ᴀɢᴀɪɴ.</b>")
+
+    elif data.startswith("short"):
+        if needs_ad_gate:
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "file", file_id)
+        if await _send_single_media_to_user(client, user_id, file_id, protect=False):
             return
-    files_ = await get_file_details(file_id)           
+        return await message.reply('No such file exist.')
+
+    elif data.startswith("all"):
+        if needs_ad_gate:
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "allfiles", file_id, protect=(pre == 'filep'))
+        files = temp.GETALL.get(file_id)
+        if not files:
+            return await message.reply('<b><i>ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !</b></i>')
+        await _send_all_files_to_user(client, user_id, files, protect=(pre == 'filep'))
+        return
+
+    elif data.startswith("files") or data.startswith("file"):
+        if needs_ad_gate:
+            return await send_ad_gate_prompt(
+                client,
+                user_id,
+                message.from_user.mention,
+                "file",
+                file_id,
+                protect=(pre in ('filep', 'filesp')),
+            )
+    else:
+        if needs_ad_gate:
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "file", file_id)
+
+    files_ = await get_file_details(file_id)
     if not files_:
         pre, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
         try:
-            # Create the inline keyboard button with callback_data
             button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
-            # Create the inline keyboard markup with the button
             keyboard = InlineKeyboardMarkup([[button]])
             msg = await client.send_cached_media(
                 chat_id=message.from_user.id,
                 file_id=file_id,
                 reply_markup=keyboard,
                 protect_content=True if pre == 'filep' else False,
-                )
+            )
             filetype = msg.media
             file = getattr(msg, filetype.value)
             title = file.file_name
             size = get_size(file.file_size)
             f_caption = format_file_caption(title, size, getattr(msg, 'caption', None))
             await msg.edit_caption(f_caption)
-            btnll = [[
-            InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')
-                        ]]
-            lost = await client.send_message(chat_id = message.from_user.id, text=f"<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>")
+            btnll = [[InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')]]
+            lost = await client.send_message(
+                chat_id=message.from_user.id,
+                text="<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
+            )
             await asyncio.sleep(900)
             await msg.delete()
-            await lost.edit_text("<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",reply_markup=InlineKeyboardMarkup(btnll))
+            await lost.edit_text(
+                "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",
+                reply_markup=InlineKeyboardMarkup(btnll),
+            )
             return
-        except:
+        except Exception:
             pass
         return await message.reply('No such file exist.')
-    files = files_[0]
-    title = files.file_name
-    size = get_size(files.file_size)
-    f_caption = format_file_caption(title, size, files.caption)
 
-    button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
-    # Create the inline keyboard markup with the button
-    keyboard = InlineKeyboardMarkup([[button]])
-    lazy_file = await client.send_cached_media(
-        chat_id=message.from_user.id,
-        file_id=file_id,
-        caption=f_caption,
-        reply_markup=keyboard,  # Use the created keyboard
-        protect_content=True if pre == 'filep' else False,
-        )
-    btnl = [[
-                InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')
-                ]]
-    lzzz = await client.send_message(chat_id = message.from_user.id, text=f"<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>")
-    await asyncio.sleep(900)
-    try:
-        await lazy_file.delete()
-        await lzzz.edit_text("<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",reply_markup=InlineKeyboardMarkup(btnl))
-    except Exception:
-        pass
+    await _send_single_media_to_user(client, user_id, file_id, protect=(pre in ('filep', 'filesp')))
 
 
 @Client.on_message(filters.command('channels') & filters.user(ADMINS))
@@ -988,13 +1095,15 @@ async def new_releases_secondary(bot, message):
 @Client.on_message(filters.command(["check_auth", "auth_status"]) & filters.user(ADMINS))
 async def check_auth_status(bot, message):
     from utils import get_auth_targets
+    await runtime_config.load_runtime_config()
     targets = get_auth_targets()
     if not targets:
-        return await message.reply_text("⚠️ No `AUTH_CHANNELS` configured in environment.")
+        return await message.reply_text("⚠️ No Secondary Force-Sub channels active.")
 
+    adm_chk = runtime_config.get_force_sub_check_admins(FORCE_SUB_CHECK_ADMINS)
     report = ["🔍 **Force-Sub Authentication Status:**\n"]
     report.append(f"👤 **Testing Account ID:** `{message.from_user.id}` (@{message.from_user.username or 'None'})")
-    report.append(f"👑 **Admin Bypass Active:** `{'Yes (Admins skip force-sub by default)' if not FORCE_SUB_CHECK_ADMINS else 'No (Enforced on Admins too)'}`\n")
+    report.append(f"👑 **Admin Bypass Active:** `{'Yes (Admins skip force-sub)' if not adm_chk else 'No (Enforced on Admins too)'}`\n")
 
     for t in targets:
         ref = t.get("ref")

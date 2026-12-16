@@ -30,7 +30,14 @@ from util.media_probe import (
 )
 from util.range_utils import calculate_range_chunks, select_chunk_size
 from util.time_format import get_readable_time
-from util.render_template import render_page
+from util.render_template import (
+    render_gate_page,
+    render_home_page,
+    render_legal_page,
+    render_page,
+)
+from util import ad_gate
+from util.human_readable import humanbytes
 from info import *
 
 
@@ -65,23 +72,166 @@ def _safe_content_disposition(disposition: str, file_name: str) -> str:
     return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
 
 
-@routes.get("/", allow_head=True)
-async def root_route_handler(request):
+def _status_payload() -> dict:
     bot_uname = str(getattr(LazyPrincessBot, "username", "") or "").lstrip("@")
+    return {
+        "server_status": "running",
+        "uptime": get_readable_time(time.time() - StartTime),
+        "telegram_bot": f"@{bot_uname}" if bot_uname else "",
+        "connected_bots": len(multi_clients),
+        "loads": dict(
+            ("bot" + str(c + 1), l)
+            for c, (_, l) in enumerate(
+                sorted(work_loads.items(), key=lambda x: x[1], reverse=True)
+            )
+        ),
+        "version": __version__,
+    }
+
+
+def _resolve_file_bot_username() -> str:
+    try:
+        from utils import temp
+        u = str(getattr(temp, "U_NAME", "") or "").strip().lstrip("@")
+        if u:
+            return u
+    except Exception:
+        pass
+    bot_uname = str(getattr(LazyPrincessBot, "username", "") or "").strip().lstrip("@")
+    if bot_uname:
+        return bot_uname
+    return (os.environ.get("FILE_BOT_USERNAME") or "iMoviesMagic_Bot").strip().lstrip("@")
+
+
+@routes.get("/", allow_head=True)
+async def root_route_handler(request: web.Request):
+    if request.method == "HEAD":
+        return web.Response(status=200, content_type="text/html")
+    html_text = await render_home_page(request=request)
+    return web.Response(
+        text=html_text,
+        content_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@routes.get("/health", allow_head=True)
+@routes.get("/api/status", allow_head=True)
+async def health_route_handler(request: web.Request):
+    return web.json_response(_status_payload())
+
+
+@routes.get("/privacy", allow_head=True)
+async def privacy_route_handler(request: web.Request):
+    return web.Response(text=render_legal_page("privacy"), content_type="text/html")
+
+
+@routes.get("/terms", allow_head=True)
+async def terms_route_handler(request: web.Request):
+    return web.Response(text=render_legal_page("terms"), content_type="text/html")
+
+
+@routes.get("/dmca", allow_head=True)
+async def dmca_route_handler(request: web.Request):
+    return web.Response(text=render_legal_page("dmca"), content_type="text/html")
+
+
+@routes.get(r"/f/{token}", allow_head=True)
+async def gate_page_handler(request: web.Request):
+    token = (request.match_info.get("token") or "").strip()
+    gate_data = ad_gate.decode_gate_token(token)
+    if not gate_data:
+        err_html = (
+            "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Link Expired | OnlineMP4</title>"
+            "<style>body{font-family:system-ui,sans-serif;background:#0b0f19;color:#e2e8f0;"
+            "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:1rem}"
+            ".box{max-width:440px;background:#151e30;border:1px solid rgba(255,255,255,.08);"
+            "border-radius:16px;padding:1.75rem;text-align:center}a{color:#60a5fa}</style></head>"
+            "<body><div class='box'><h2>Link Expired or Invalid</h2>"
+            "<p>Please return to the Telegram bot and tap the file button again to generate a fresh link.</p>"
+            "</div></body></html>"
+        )
+        return web.Response(status=410, text=err_html, content_type="text/html")
+
+    if request.method == "HEAD":
+        return web.Response(status=200, content_type="text/html")
+
+    target_type = str(gate_data.get("k") or "file")
+    target_id = str(gate_data.get("v") or "")
+    file_name = "Media File Package"
+    file_size = "Ready"
+
+    if target_type in ("file", "files") and target_id:
+        try:
+            from database.ia_filterdb import get_file_details
+            files_ = await get_file_details(target_id)
+            if files_:
+                fobj = files_[0]
+                file_name = getattr(fobj, "file_name", None) or file_name
+                raw_sz = getattr(fobj, "file_size", 0) or 0
+                if raw_sz > 0:
+                    file_size = humanbytes(raw_sz)
+        except Exception as exc:
+            logging.debug("Gate metadata lookup skipped: %s", exc)
+    elif target_type == "allfiles":
+        file_name = "Complete File Bundle"
+        file_size = "Multi-File"
+    elif target_type in ("batch", "dstore"):
+        file_name = "Batch Media Collection"
+        file_size = "Multi-File"
+    elif target_type == "test":
+        file_name = "OnlineMP4 Test Verification Link"
+        file_size = "Demo"
+
+    html_text = await render_gate_page(
+        token,
+        gate_data,
+        file_name=file_name,
+        file_size=file_size,
+        file_bot_username=_resolve_file_bot_username(),
+    )
+    return web.Response(
+        text=html_text,
+        content_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@routes.post("/api/gate-unlock")
+async def gate_unlock_api_handler(request: web.Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
+
+    challenge = str((body or {}).get("challenge") or "").strip()
+    ok, gate_data, wait_remaining = ad_gate.verify_render_challenge(challenge)
+    if not ok:
+        if wait_remaining > 0:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "wait_seconds": wait_remaining,
+                    "error": f"Please wait {wait_remaining} more second(s).",
+                },
+                status=429,
+            )
+        return web.json_response(
+            {
+                "ok": False,
+                "error": "Session expired or invalid. Please click the file button again in Telegram.",
+            },
+            status=400,
+        )
+
+    unlock_id = await ad_gate.mint_unlock_token(gate_data)
+    file_bot = _resolve_file_bot_username()
+    bot_url = f"https://t.me/{file_bot}?start=go_{unlock_id}"
     return web.json_response(
-        {
-            "server_status": "running",
-            "uptime": get_readable_time(time.time() - StartTime),
-            "telegram_bot": f"@{bot_uname}" if bot_uname else "",
-            "connected_bots": len(multi_clients),
-            "loads": dict(
-                ("bot" + str(c + 1), l)
-                for c, (_, l) in enumerate(
-                    sorted(work_loads.items(), key=lambda x: x[1], reverse=True)
-                )
-            ),
-            "version": __version__,
-        }
+        {"ok": True, "bot_url": bot_url},
+        headers={"Cache-Control": "no-store"},
     )
 
 

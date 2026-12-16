@@ -31,6 +31,13 @@ async def start_primary_bot(
     db = Database(config.database_uri, config.database_name, config.collection_name)
     db.connect()
     await db.ensure_indexes()
+    try:
+        from util import runtime_config
+        if runtime_config.get_runtime_db() is None:
+            runtime_config.set_runtime_db(db.db)
+        await runtime_config.load_runtime_config()
+    except Exception as exc:
+        logger.debug("Primary runtime config init note: %s", exc)
 
     # 2. Session directory
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

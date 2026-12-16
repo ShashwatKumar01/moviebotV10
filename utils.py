@@ -107,12 +107,22 @@ def has_secondary_join_req(user_id: int, chat_id: int, max_age_seconds: float | 
     return False
 
 def get_auth_targets():
-    from info import AUTH_CHANNELS, AUTH_CHANNEL_INVITE_URLS
+    from util import runtime_config
+    override = runtime_config.get_secondary_auth_override()
+    if override is not None:
+        raw_channels = [item.get("target", "") for item in override]
+        invites = [item.get("url", "") for item in override]
+    else:
+        from info import AUTH_CHANNELS, AUTH_CHANNEL_INVITE_URLS
+        raw_channels = list(AUTH_CHANNELS)
+        invites = list(AUTH_CHANNEL_INVITE_URLS)
+
     targets = []
-    invites = list(AUTH_CHANNEL_INVITE_URLS)
-    for idx, raw in enumerate(AUTH_CHANNELS):
+    for idx, raw in enumerate(raw_channels):
         raw_str = str(raw).strip()
-        invite = invites[idx] if idx < len(invites) else ""
+        if not raw_str:
+            continue
+        invite = str(invites[idx] if idx < len(invites) else "").strip()
         ref = None
         if raw_str.startswith("-100") and raw_str[1:].isdigit():
             ref = int(raw_str)
@@ -142,6 +152,10 @@ def get_auth_targets():
             "url": url,
         })
     return targets
+
+
+def has_auth_channels() -> bool:
+    return bool(get_auth_targets())
 
 async def _secondary_bot_api_check_member(bot_token, chat_ref, user_id):
     if not bot_token:
@@ -316,6 +330,16 @@ async def is_subscribed_to_channel(bot, user_id, target):
     return False
 
 async def get_missing_auth_channels(bot, user_id, check_admin=False):
+    from util import runtime_config
+    await runtime_config.load_runtime_config()
+    try:
+        from info import ADMINS as _ADMINS, FORCE_SUB_CHECK_ADMINS as _ENV_ADM
+    except Exception:
+        _ADMINS, _ENV_ADM = [], True
+    if not check_admin and not runtime_config.get_force_sub_check_admins(_ENV_ADM):
+        if user_id and int(user_id) in {int(x) for x in _ADMINS if str(x).lstrip("-").isdigit()}:
+            return []
+
     targets = get_auth_targets()
     if not targets:
         return []
@@ -361,7 +385,10 @@ async def build_auth_channels_markup(bot, missing_targets, retry_payload=None):
     if retry_payload and retry_payload != "subscribe":
         clean_fid = retry_payload
         pre = "checksub"
-        if "_" in retry_payload:
+        if retry_payload.startswith("go_"):
+            pre = "checksubgo"
+            clean_fid = retry_payload.split("_", 1)[1]
+        elif "_" in retry_payload:
             parts = retry_payload.split("_", 1)
             pre = "checksubp" if parts[0] in ("filep", "filesp") else "checksub"
             clean_fid = parts[1]

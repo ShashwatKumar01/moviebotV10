@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import re
 import urllib.parse
-from typing import Any
+from typing import Any, Callable
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from ..core.tmdb import MediaMeta
@@ -192,6 +192,7 @@ def build_autofilter_keyboard(
     season_filter: int | None = None,
     quality_filter: str | None = None,
     show_numbers: bool = False,
+    file_url_builder: Callable[[dict[str, Any]], str] | None = None,
 ) -> InlineKeyboardMarkup:
     """Step 2: Numbered Quality / File buttons, fast Season/Quality filters, and deep links."""
     total_files = len(files)
@@ -229,7 +230,10 @@ def build_autofilter_keyboard(
 
         label = extract_button_label(file_name, file_size)
         clean_fid = str(file_id).strip()
-        file_url = f"https://t.me/{clean_file_bot}?start=file_{clean_fid}"
+        if file_url_builder is not None:
+            file_url = file_url_builder(f)
+        else:
+            file_url = f"https://t.me/{clean_file_bot}?start=file_{clean_fid}"
         buttons.append([InlineKeyboardButton(label, url=file_url)])
 
     # Bottom Pagination Row (below file buttons)

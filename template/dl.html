@@ -345,7 +345,21 @@
             color: var(--text-dim);
             font-size: 0.8rem;
         }
+        .ad-slot {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            width: 100%;
+            margin: 0.85rem auto;
+            overflow: hidden;
+            border-radius: 10px;
+        }
+        .ad-slot:empty {
+            display: none;
+            margin: 0;
+        }
     </style>
+    {{AD_HEAD_SCRIPT}}
 </head>
 <body>
     <div class="ambient-glow"></div>
@@ -375,6 +389,7 @@
     </header>
 
     <main class="main-container">
+        <div class="ad-slot">{{AD_TOP_HTML}}</div>
         <div class="download-card">
             <div class="file-icon-box">
                 <i class="fa-solid fa-file-video"></i>
@@ -407,7 +422,11 @@
                     <span>Copy Download Link</span>
                 </button>
             </div>
+
+            <div class="ad-slot">{{AD_MID_HTML}}</div>
         </div>
+
+        <div class="ad-slot">{{AD_BOTTOM_HTML}}</div>
     </main>
 
     <!-- Toast Notification -->
@@ -467,5 +486,6 @@
             }, 3000);
         }
     </script>
+    {{AD_SOCIAL_SCRIPT}}
 </body>
 </html>

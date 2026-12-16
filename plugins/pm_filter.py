@@ -25,7 +25,7 @@ from info import *
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, ForceReply, Message
 from pyrogram import Client, filters, enums
 from pyrogram.errors import FloodWait, UserIsBlocked, MessageNotModified, PeerIdInvalid
-from utils import get_size, is_subscribed, get_poster, search_gagala, temp, get_settings, save_group_settings, sanitize_caption, format_file_caption
+from utils import get_size, is_subscribed, has_auth_channels, get_poster, search_gagala, temp, get_settings, save_group_settings, sanitize_caption, format_file_caption
 from database.users_chats_db import db
 from database.ia_filterdb import Media, get_file_details, get_search_batch, get_search_results, get_search_results_badAss_LazyDeveloperr
 from database.lazy_utils import progress_for_pyrogram, convert, humanbytes
@@ -37,12 +37,69 @@ import humanize
 from PIL import Image
 import time
 from utils import get_shortlink
+from util import ad_gate, runtime_config
 from database.filters_mdb import (
     del_all,
     find_filter,
     get_filters,
 )
 from util.human_readable import humanbytes
+
+
+async def _build_secondary_file_buttons(files, user_id: int, chat_id, settings: dict, is_prime: bool, pre: str):
+    """Build single/double-column inline file buttons, routing via 1-Page Ad Gate when active."""
+    use_gate = await ad_gate.should_gate_request(
+        user_id, admin_ids=ADMINS, precomputed_is_prime=is_prime
+    )
+    is_privileged = (user_id in ADMINS) or bool(is_prime) or (user_id in MY_USERS)
+    is_group_or_lz = (user_id in LZURL_PRIME_USERS) or (chat_id in (LAZY_GROUPS or []))
+    single_col = bool(settings.get("button"))
+    protect = (pre == "filep")
+    bot_uname = str(temp.U_NAME or "").strip().lstrip("@")
+
+    btn = []
+    for file in files:
+        fname = file.file_name
+        fsize = get_size(file.file_size)
+        fid = file.file_id
+        if use_gate:
+            gate_url = ad_gate.build_gate_url(
+                "file",
+                fid,
+                file_bot_username=bot_uname,
+                user_id=user_id,
+                protect=protect,
+            )
+            row = (
+                [InlineKeyboardButton(text=f"[{fsize}] {fname}", url=gate_url)]
+                if single_col
+                else [
+                    InlineKeyboardButton(text=f"{fname}", url=gate_url),
+                    InlineKeyboardButton(text=f"[{fsize}]", url=gate_url),
+                ]
+            )
+        elif settings.get("url_mode") and not is_privileged and not is_group_or_lz:
+            bot_url = f"https://telegram.me/{bot_uname}?start=files_{fid}"
+            row = (
+                [InlineKeyboardButton(text=f"[{fsize}] {fname}", url=bot_url)]
+                if single_col
+                else [
+                    InlineKeyboardButton(text=f"{fname}", url=bot_url),
+                    InlineKeyboardButton(text=f"[{fsize}]", url=bot_url),
+                ]
+            )
+        else:
+            cb = f"files#{fid}" if is_privileged else f"{pre}#{fid}"
+            row = (
+                [InlineKeyboardButton(text=f"[{fsize}] {fname}", callback_data=cb)]
+                if single_col
+                else [
+                    InlineKeyboardButton(text=f"{fname}", callback_data=cb),
+                    InlineKeyboardButton(text=f"{fsize}", callback_data=cb),
+                ]
+            )
+        btn.append(row)
+    return btn
 from util.search_ui import (
     SearchLoader,
     format_secondary_not_found_text,
@@ -188,44 +245,7 @@ async def _apply_secondary_filter(client: Client, query: CallbackQuery, mode: st
     total_results = len(filtered)
     next_offset = page_limit if total_results > page_limit else ""
 
-    is_privileged = (req in ADMINS) or bool(is_prime) or (req in MY_USERS)
-    is_group_or_lz = (req in LZURL_PRIME_USERS) or (chat_id in (LAZY_GROUPS or []))
-
-    btn = []
-    for file in page_files:
-        fname = file.file_name
-        fsize = get_size(file.file_size)
-        fid = file.file_id
-        if is_privileged:
-            cb = f"files#{fid}"
-            btn.append(
-                [InlineKeyboardButton(text=f"[{fsize}] {fname}", callback_data=cb)]
-                if settings.get("button")
-                else [
-                    InlineKeyboardButton(text=f"{fname}", callback_data=cb),
-                    InlineKeyboardButton(text=f"{fsize}", callback_data=cb),
-                ]
-            )
-        elif settings.get("url_mode") and not is_group_or_lz:
-            bot_url = f"https://telegram.me/{temp.U_NAME}?start=files_{fid}"
-            btn.append(
-                [InlineKeyboardButton(text=f"[{fsize}] {fname}", url=bot_url)]
-                if settings.get("button")
-                else [
-                    InlineKeyboardButton(text=f"{fname}", url=bot_url),
-                    InlineKeyboardButton(text=f"[{fsize}]", url=bot_url),
-                ]
-            )
-        else:
-            cb = f"{pre}#{fid}"
-            btn.append(
-                [InlineKeyboardButton(text=f"[{fsize}] {fname}", callback_data=cb)]
-                if settings.get("button")
-                else [
-                    InlineKeyboardButton(text=f"{fname}", callback_data=cb),
-                    InlineKeyboardButton(text=f"{fsize}", callback_data=cb),
-                ]
-            )
+    btn = await _build_secondary_file_buttons(page_files, req, chat_id, settings, bool(is_prime), pre)
 
     btn.insert(0, [InlineKeyboardButton("⇈ ꜱᴇʟᴇᴄᴛ ᴏᴘᴛɪᴏɴꜱ ʜᴇʀᴇ ⇈", callback_data="select_info")])
     btn.insert(
@@ -456,150 +476,14 @@ async def next_page(bot, query):
         # else:
         #     # create a new entry for the user in the download counts dictionary
         #     download_counts[query.from_user.id] = {'date': current_date, 'count': 1}d
-    if settings['button']:
-            if settings['url_mode']:
-                if query.from_user.id in ADMINS or await db.has_prime_status(query.from_user.id):
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-                elif query.from_user.id in MY_USERS:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-                elif query.from_user.id in LZURL_PRIME_USERS:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                        ]
-                elif query.message.chat.id is not None and query.message.chat.id in LAZY_GROUPS:
-                    btn = [
-                    [
-                        InlineKeyboardButton(
-                            text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                        ),
-                    ]
-                    for file in files
-                    ]
-                else:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", 
-                                url=f"https://telegram.me/{temp.U_NAME}?start=files_{file.file_id}"
-                            ),
-                        ]
-                        for file in files
-                    ]
-            else:
-                if query.from_user.id in ADMINS or await db.has_prime_status(query.from_user.id):
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-                elif query.from_user.id in MY_USERS:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-                else:    
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-
-    else:
-        if settings['url_mode']:
-            if query.from_user.id in ADMINS or await db.has_prime_status(query.from_user.id):
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif query.from_user.id in MY_USERS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif query.from_user.id in LZURL_PRIME_USERS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif query.message.chat.id is not None and query.message.chat.id in LAZY_GROUPS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            else:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",url=f"https://telegram.me/{temp.U_NAME}?start=files_{file.file_id}"),
-                        InlineKeyboardButton(text=f"[{get_size(file.file_size)}]", url=f"https://telegram.me/{temp.U_NAME}?start=files_{file.file_id}"),
-                    ]
-                    for file in files
-                ]
-        else:
-            if query.from_user.id in ADMINS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif query.from_user.id in MY_USERS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            else:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
+    is_prime_np = (
+        await db.has_prime_status(query.from_user.id)
+        if query.from_user.id not in ADMINS
+        else True
+    )
+    btn = await _build_secondary_file_buttons(
+        files, query.from_user.id, chat_id, settings, bool(is_prime_np), pre
+    )
     
     btn.insert(0, 
         [
@@ -1061,8 +945,18 @@ async def cb_handler(client: Client, query: CallbackQuery):
         
             #     await query.answer(url=f"https://t.me/{temp.U_NAME}?start={ident}_{file_id}")
             #     return
-            if (AUTH_CHANNELS or AUTH_CHANNEL) and not await is_subscribed(client, query):
+            if has_auth_channels() and not await is_subscribed(client, query):
                 await query.answer(url=f"https://t.me/{temp.U_NAME}?start={ident}_{file_id}")
+                return
+            elif await ad_gate.should_gate_request(laxyuser, admin_ids=ADMINS):
+                if query.message.chat.type == enums.ChatType.PRIVATE:
+                    from plugins.commands import send_ad_gate_prompt
+                    await query.answer()
+                    await send_ad_gate_prompt(
+                        client, laxyuser, query.from_user.mention, "file", file_id, protect=(ident == "filep")
+                    )
+                else:
+                    await query.answer(url=f"https://t.me/{temp.U_NAME}?start={ident}_{file_id}")
                 return
             elif settings['botpm']:
                 await query.answer(url=f"https://t.me/{temp.U_NAME}?start={ident}_{file_id}")
@@ -1096,7 +990,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             
     elif query.data == "check_join":
         try:
-            if (AUTH_CHANNELS or AUTH_CHANNEL) and not await is_subscribed(client, query):
+            if has_auth_channels() and not await is_subscribed(client, query):
                 await query.answer("⚠️ Please join our updates channel first!\nकृपया पहले हमारे चैनल को जॉइन करें!", show_alert=True)
                 return
             await query.answer("✅ Verified! Welcome to iMovies!\nवेरिफाई हो गया! iMovies में स्वागत है!", show_alert=False)
@@ -1123,14 +1017,56 @@ async def cb_handler(client: Client, query: CallbackQuery):
             )
         except Exception:
             pass
+    elif query.data.startswith("checksubgo#"):
+        try:
+            if has_auth_channels() and not await is_subscribed(client, query):
+                await query.answer("⚠️ Please join our updates channel first!\nकृपया पहले हमारे चैनल को जॉइन करें!", show_alert=True)
+                return
+        except Exception:
+            pass
+        unlock_id = query.data.split("#", 1)[1]
+        status, tok = await ad_gate.consume_unlock_token(unlock_id, query.from_user.id)
+        if status != "ok" or not tok:
+            return await query.answer("⏰ Link expired or invalid. Please open the movie link again.", show_alert=True)
+        if runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
+            await runtime_config.grant_verify_pass(query.from_user.id)
+        try:
+            await query.answer("Delivering your file...", show_alert=False)
+        except Exception:
+            pass
+        try:
+            await query.message.delete()
+        except Exception:
+            pass
+        from plugins.commands import deliver_unlocked_token_payload
+        await deliver_unlocked_token_payload(client, query, tok)
     elif query.data.startswith("checksub"):
         try:
-            if (AUTH_CHANNELS or AUTH_CHANNEL) and not await is_subscribed(client, query):
+            if has_auth_channels() and not await is_subscribed(client, query):
                 await query.answer("⚠️ Please join our updates channel first!\nकृपया पहले हमारे चैनल को जॉइन करें!", show_alert=True)
                 return
         except Exception:
             pass
         ident, file_id = query.data.split("#")
+        if await ad_gate.should_gate_request(query.from_user.id, admin_ids=ADMINS):
+            try:
+                await query.answer("Complete quick unlock to get your file.", show_alert=False)
+            except Exception:
+                pass
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
+            from plugins.commands import send_ad_gate_prompt
+            await send_ad_gate_prompt(
+                client,
+                query.from_user.id,
+                query.from_user.mention,
+                "file",
+                file_id,
+                protect=(ident == "checksubp"),
+            )
+            return
         files_ = await get_file_details(file_id)
         if not files_:
             try:
@@ -1260,15 +1196,19 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data.startswith("sendfiles"):
         user = query.from_user.id
         ident, key = query.data.split("#")
-        settings = await get_settings(query.message.chat.id)
         try:
-            if settings['url_mode'] and not await db.has_prime_status(user):
-                ghost_url = await get_shortlink(f"https://telegram.me/{temp.U_NAME}?start=allfiles_{key}")
-                await query.answer(url=ghost_url)
+            if await ad_gate.should_gate_request(user, admin_ids=ADMINS):
+                if query.message.chat.type == enums.ChatType.PRIVATE:
+                    from plugins.commands import send_ad_gate_prompt
+                    await query.answer()
+                    await send_ad_gate_prompt(
+                        client, user, query.from_user.mention, "allfiles", key
+                    )
+                else:
+                    await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=sendfiles_{key}")
                 return
-            else:
-                await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=allfiles_{key}")
-                return
+            await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=allfiles_{key}")
+            return
         except UserIsBlocked:
             await query.answer('Unblock the bot baby !', show_alert=True)
         except PeerIdInvalid:
@@ -1368,8 +1308,17 @@ async def cb_handler(client: Client, query: CallbackQuery):
             )
             raw_name = get_name(log_msg) or "Media_File"
             fileName = quote_plus(raw_name)
-            base_url = URL if URL.endswith("/") else f"{URL}/"
+            await runtime_config.load_runtime_config()
+            resolved_base = runtime_config.get_gate_base_url(URL) or URL
+            base_url = resolved_base if resolved_base.endswith("/") else f"{resolved_base}/"
             lazy_stream = f"{base_url}watch/{str(log_msg.id)}/{fileName}?hash={get_hash(log_msg)}"
+            if (
+                runtime_config.is_ads_enabled()
+                and runtime_config.is_web_ads_enabled()
+                and runtime_config.is_ads_admin_only()
+                and user_id in ADMINS
+            ):
+                lazy_stream += f"&adp={ad_gate.create_stream_ad_token(log_msg.id)}"
 
             xo = await query.message.reply_text(f'🔐')
             await asyncio.sleep(1)
@@ -1999,150 +1948,14 @@ async def auto_filter(client, msg, spoll=False):
             chat_id = temp.SHORT.get(lazyuser_id)
     except Exception as e:
         print(e)
-    if settings["button"]:
-            if settings["url_mode"]:
-                if message.from_user.id in ADMINS or await db.has_prime_status(message.from_user.id):
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]   
-                        for file in files
-                    ]
-                elif message.from_user.id in MY_USERS:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-                elif message.from_user.id in LZURL_PRIME_USERS:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'{pre}#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                        ]
-                elif message.chat.id is not None and message.chat.id in LAZY_GROUPS:
-                    btn = [
-                    [
-                        InlineKeyboardButton(
-                            text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'{pre}#{file.file_id}'
-                        ),
-                    ]
-                    for file in files
-                    ]
-                else:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", 
-                                url=f"https://telegram.me/{temp.U_NAME}?start=files_{file.file_id}"
-                            ),
-                        ]
-                        for file in files
-                    ]
-            else:
-                if message.from_user.id in ADMINS or await db.has_prime_status(message.from_user.id):
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-                elif message.from_user.id in MY_USERS:
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'files#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-                else:    
-                    btn = [
-                        [
-                            InlineKeyboardButton(
-                                text=f"[{get_size(file.file_size)}] {file.file_name}", callback_data=f'{pre}#{file.file_id}'
-                            ),
-                        ]
-                        for file in files
-                    ]
-
-    else:
-        if settings["url_mode"]:
-            if message.from_user.id in ADMINS or await db.has_prime_status(message.from_user.id):
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif message.from_user.id in MY_USERS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif message.from_user.id in LZURL_PRIME_USERS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'{pre}#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'{pre}#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif message.chat.id is not None and message.chat.id in LAZY_GROUPS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'{pre}#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'{pre}#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            else:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}", url=f"https://telegram.me/{temp.U_NAME}?start=files_{file.file_id}"),
-                        InlineKeyboardButton(text=f"[{get_size(file.file_size)}]", url=f"https://telegram.me/{temp.U_NAME}?start=files_{file.file_id}"),
-                    ]
-                    for file in files
-                ]
-        else:
-            if message.from_user.id in ADMINS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            elif message.from_user.id in MY_USERS:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'files#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'files#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
-            else:
-                btn = [
-                    [
-                        InlineKeyboardButton(text=f"{file.file_name}",callback_data=f'{pre}#{file.file_id}',),
-                        InlineKeyboardButton(text=f"{get_size(file.file_size)}",callback_data=f'{pre}#{file.file_id}',),
-                    ]
-                    for file in files
-                ]
+    is_prime_af = (
+        await db.has_prime_status(message.from_user.id)
+        if message.from_user.id not in ADMINS
+        else True
+    )
+    btn = await _build_secondary_file_buttons(
+        files, message.from_user.id, chat_id, settings, bool(is_prime_af), pre
+    )
     
     detected_seasons = set()
     for f in files:

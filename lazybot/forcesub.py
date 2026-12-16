@@ -14,7 +14,9 @@ async def handle_force_subscribe(bot, message):
     if not user:
         return 400
     try:
-        from utils import get_missing_auth_channels, build_auth_channels_markup
+        from utils import get_missing_auth_channels, build_auth_channels_markup, has_auth_channels
+        if not has_auth_channels():
+            return None
         missing = await get_missing_auth_channels(bot, user.id)
         if not missing:
             return None

@@ -3,7 +3,7 @@ from pyrogram import Client, emoji, filters
 from pyrogram.errors.exceptions.bad_request_400 import QueryIdInvalid
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InlineQueryResultCachedDocument, InlineQuery
 from database.ia_filterdb import get_search_results_badAss_LazyDeveloperr
-from utils import is_subscribed, get_size, temp, format_file_caption
+from utils import is_subscribed, has_auth_channels, get_size, temp, format_file_caption
 from info import CACHE_TIME, AUTH_USERS, AUTH_CHANNEL, AUTH_CHANNELS, CUSTOM_FILE_CAPTION
 from database.connections_mdb import active_connection
 
@@ -32,7 +32,7 @@ async def answer(bot, query):
                            switch_pm_parameter="hehe")
         return
 
-    if (AUTH_CHANNELS or AUTH_CHANNEL) and not await is_subscribed(bot, query):
+    if has_auth_channels() and not await is_subscribed(bot, query):
         await query.answer(results=[],
                            cache_time=0,
                            switch_pm_text='You have to subscribe my channel to use the bot',

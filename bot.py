@@ -63,6 +63,12 @@ async def Lazy_start():
     temp.LAZY_VERIFIED_CHATS = lz_verified
     await Media.ensure_indexes()
     try:
+        from util import runtime_config
+        runtime_config.set_runtime_db(db.db)
+        await runtime_config.load_runtime_config(force=True)
+    except Exception as exc:
+        logging.warning("Error loading runtime config: %s", exc)
+    try:
         await db.req.delete_many({"created_at": {"$exists": False}})
         logging.info("Purged un-timestamped legacy join requests.")
     except Exception as exc:

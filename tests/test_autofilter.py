@@ -43,6 +43,12 @@ sys.modules["pyrogram.types"] = mock_types
 sys.modules["pyrogram.errors"] = mock_errors
 sys.modules["pyrogram.filters"] = MagicMock()
 
+class MockStopPropagation(Exception):
+    pass
+
+
+mock_pyrogram.StopPropagation = MockStopPropagation
+
 mock_enums = MagicMock()
 mock_enums.ChatMemberStatus = MagicMock()
 mock_enums.ChatMemberStatus.LEFT = "left"
@@ -1171,6 +1177,219 @@ class TestAutoFilterCore(unittest.TestCase):
         run_sync(loader2.cleanup())
         self.assertTrue(fake_task2.cancelled)
         loader_msg.delete.assert_awaited_once()
+
+    def test_runtime_config_and_admin_only_ad_gating(self):
+        from unittest.mock import AsyncMock, patch
+        from util import runtime_config
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        runtime_config.reset_runtime_state_for_tests()
+        admins = {101}
+        with patch.object(runtime_config, "get_runtime_db", return_value=None):
+            # Default: ads_enabled=True, ads_admin_only=True -> ONLY admins see ads
+            self.assertTrue(run_sync(runtime_config.should_gate_user_with_ads(101, admin_ids=admins, is_prime=False)))
+            self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
+
+            # Flip to Live All Users
+            run_sync(runtime_config.update_runtime_config({"ads_admin_only": False}))
+            self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(101, admin_ids=admins, is_prime=False)))
+            self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=True)))
+            self.assertTrue(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
+
+            # 24h verify pass & reset
+            run_sync(runtime_config.update_runtime_config({"ads_frequency": "verify_24h"}))
+            run_sync(runtime_config.grant_verify_pass(202))
+            self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
+            run_sync(runtime_config.clear_all_verify_passes())
+            self.assertTrue(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
+
+            # Master Ads OFF disables ads everywhere
+            run_sync(runtime_config.update_runtime_config({"ads_enabled": False}))
+            self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
+        runtime_config.reset_runtime_state_for_tests()
+
+    def test_ad_gate_tokens_challenge_and_templates(self):
+        import time as _t
+        from unittest.mock import patch
+        from util import ad_gate, runtime_config
+        from util.render_template import inject_ad_slots
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        runtime_config.reset_runtime_state_for_tests()
+        ad_gate.reset_ad_gate_state_for_tests()
+        with patch.object(runtime_config, "get_runtime_db", return_value=None), \
+                patch.dict(os.environ, {"ADMINS": "101"}, clear=False):
+            run_sync(runtime_config.update_runtime_config({
+                "gate_base_url": "https://onlinemp4.com",
+                "ads_enabled": True,
+                "ads_admin_only": True,
+                "ads_timer_seconds": 8,
+                "ad_head_script": "<script>pop()</script>",
+                "ad_social_script": "<script>soc()</script>",
+                "ad_top_html": "<div>TOP</div>",
+            }))
+
+            url = ad_gate.build_gate_url("file", "ABC123FILEID", file_bot_username="iMoviesMagic_Bot", user_id=101)
+            self.assertTrue(url.startswith("https://onlinemp4.com/f/"))
+            tok_part = url.split("/f/", 1)[1]
+            decoded = ad_gate.decode_gate_token(tok_part)
+            self.assertIsNotNone(decoded)
+            self.assertEqual(decoded["v"], "ABC123FILEID")
+            self.assertEqual(decoded["u"], 101)
+            self.assertIsNone(ad_gate.decode_gate_token(tok_part + "tamper"))
+
+            # Keyboard integration with file_url_builder
+            kb = build_autofilter_keyboard(
+                [{"_id": "ABC123FILEID", "file_name": "Movie.720p.mkv", "file_size": 1000000}],
+                "iMoviesMagic_Bot",
+                file_url_builder=lambda f: ad_gate.build_gate_url("file", f["_id"], user_id=101),
+            )
+            self.assertEqual(kb.inline_keyboard[0][0].url, url)
+
+            # Render challenge rejects immediate bypass, allows after timer
+            challenge = ad_gate.create_render_challenge(tok_part, 8)
+            ok_early, _, wait_left = ad_gate.verify_render_challenge(challenge, now_ts=_t.time() + 1)
+            self.assertFalse(ok_early)
+            self.assertGreater(wait_left, 0)
+
+            ok_ready, gate_data, wait_done = ad_gate.verify_render_challenge(challenge, now_ts=_t.time() + 9)
+            self.assertTrue(ok_ready)
+            self.assertEqual(wait_done, 0)
+            self.assertEqual(gate_data["v"], "ABC123FILEID")
+
+            # Short unlock ID fits comfortably in Telegram's 64-char start payload
+            unlock_id = run_sync(ad_gate.mint_unlock_token(gate_data))
+            self.assertLessEqual(len(f"go_{unlock_id}"), 24)
+
+            status_bad, _ = run_sync(ad_gate.consume_unlock_token(unlock_id, 999))
+            self.assertEqual(status_bad, "mismatch")
+
+            status_ok, tok_doc = run_sync(ad_gate.consume_unlock_token(unlock_id, 101))
+            self.assertEqual(status_ok, "ok")
+            self.assertEqual(tok_doc["target_id"], "ABC123FILEID")
+
+            # Ad slot injection helper respects include_ads toggle & gate.html / home.html render cleanly
+            tpl = "{{AD_HEAD_SCRIPT}}|{{AD_TOP_HTML}}|{{AD_SOCIAL_SCRIPT}}"
+            self.assertIn("<script>pop()</script>", inject_ad_slots(tpl, include_ads=True))
+            self.assertEqual(inject_ad_slots(tpl, include_ads=False), "||")
+
+            from util.render_template import render_gate_page, render_home_page, render_legal_page
+            home_html = run_sync(render_home_page())
+            self.assertIn("OnlineMP4", home_html)
+            self.assertNotIn("<script>pop()</script>", home_html)  # Admin test mode keeps public homepage clean
+
+            self.assertIn("Privacy Policy", render_legal_page("privacy"))
+
+            gate_html_adm = run_sync(render_gate_page(
+                tok_part, gate_data, file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot"
+            ))
+            self.assertIn("<script>pop()</script>", gate_html_adm)
+            self.assertIn("Tap to Generate File Link", gate_html_adm)
+
+            # Non-admin hitting a gate URL during Admin-Only Test Mode gets instant unlock without ads
+            non_adm_url = ad_gate.build_gate_url("file", "ABC123FILEID", file_bot_username="iMoviesMagic_Bot", user_id=202)
+            non_adm_data = ad_gate.decode_gate_token(non_adm_url.split("/f/", 1)[1])
+            gate_html_user = run_sync(render_gate_page(
+                non_adm_url.split("/f/", 1)[1], non_adm_data,
+                file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot"
+            ))
+            self.assertNotIn("<script>pop()</script>", gate_html_user)
+            self.assertIn("t.me/iMoviesMagic_Bot?start=go_", gate_html_user)
+
+            # Turn ads OFF globally -> gate renders instant bot unlock with zero ad scripts
+            run_sync(runtime_config.update_runtime_config({"ads_enabled": False}))
+            gate_html_off = run_sync(render_gate_page(
+                tok_part, gate_data, file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot"
+            ))
+            self.assertNotIn("<script>pop()</script>", gate_html_off)
+            self.assertIn("t.me/iMoviesMagic_Bot?start=go_", gate_html_off)
+
+        runtime_config.reset_runtime_state_for_tests()
+        ad_gate.reset_ad_gate_state_for_tests()
+
+    def test_dynamic_runtime_force_sub_and_admin_panel(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from util import admin_panel, runtime_config
+        from autofilter_bot.config import Config
+        from autofilter_bot.bot.force_sub import get_force_sub_targets
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        runtime_config.reset_runtime_state_for_tests()
+        cfg = Config(
+            api_id=1, api_hash="x", bot_token="123:abc", file_bot_username="filebot",
+            database_uri="mongodb://localhost", database_name="db", collection_name="files",
+            admin_ids=frozenset({555}), log_channel=None, update_channel=None, public_channel=None,
+            library_channels=frozenset(), tmdb_api_key="", updates_channel_link="",
+            updates_channel_invite_link="", movie_group_1_url="", movie_group_2_url="",
+            auth_channels=(-100111,), auth_channel_invite_urls=("https://t.me/+envlink",),
+        )
+        env_targets = get_force_sub_targets(cfg)
+        self.assertEqual(env_targets[0]["ref"], -100111)
+        self.assertEqual(env_targets[0]["url"], "https://t.me/+envlink")
+
+        # Admin panel adds Primary Force-Sub channel dynamically & syncs Secondary
+        from utils import get_auth_targets, has_auth_channels
+        client = MagicMock()
+        client.get_chat = AsyncMock(side_effect=Exception("offline"))
+        with patch.object(runtime_config, "get_runtime_db", return_value=None):
+            runtime_config.set_pending_admin_input("primary", 555, "fsub_add", {"target_bot": "primary"})
+            msg = MagicMock()
+            msg.from_user = SimpleNamespace(id=555)
+            msg.chat = SimpleNamespace(id=555)
+            msg.text = "-100999888777 https://t.me/+LiveInvite"
+            msg.reply_text = AsyncMock()
+            consumed = run_sync(admin_panel.handle_pending_admin_message(client, msg, bot_role="primary", extra_admins={555}))
+            self.assertTrue(consumed)
+
+            live_targets = get_force_sub_targets(cfg)
+            self.assertEqual(len(live_targets), 2)
+            self.assertEqual(live_targets[1]["ref"], -100999888777)
+            self.assertEqual(live_targets[1]["url"], "https://t.me/+LiveInvite")
+
+            # Secondary Force-Sub override via runtime config
+            run_sync(runtime_config.update_runtime_config({
+                "secondary_auth_channels": [{"target": "-100777666555", "url": "https://t.me/+SecInvite"}]
+            }))
+            sec_targets = get_auth_targets()
+            self.assertTrue(has_auth_channels())
+            self.assertEqual(sec_targets[0]["ref"], -100777666555)
+            self.assertEqual(sec_targets[0]["url"], "https://t.me/+SecInvite")
+
+            # Gate domain input normalization
+            runtime_config.set_pending_admin_input("secondary", 555, "set_code", {"field": "gate_base_url"})
+            msg.text = "onlinemp4.com/"
+            consumed2 = run_sync(admin_panel.handle_pending_admin_message(client, msg, bot_role="secondary", extra_admins={555}))
+            self.assertTrue(consumed2)
+            self.assertEqual(runtime_config.get_gate_base_url(), "https://onlinemp4.com")
+
+            # Reset back to env defaults
+            run_sync(runtime_config.update_runtime_config({"primary_auth_channels": None, "secondary_auth_channels": None}))
+            reset_targets = get_force_sub_targets(cfg)
+            self.assertEqual(len(reset_targets), 1)
+            self.assertEqual(reset_targets[0]["ref"], -100111)
+        runtime_config.reset_runtime_state_for_tests()
 
 
 if __name__ == "__main__":

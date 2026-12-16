@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
-from pyrogram import Client, filters
+from pyrogram import Client, StopPropagation, filters
 from pyrogram.enums import ChatType
-from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
+from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from ..config import Config
 from ..core.database import Database
@@ -67,6 +67,12 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
                             photo = meta.poster_url or config.default_thumbnail_path
 
                             if files:
+                                from util import ad_gate
+                                url_builder = await ad_gate.get_file_url_builder_for_user(
+                                    config.file_bot_username,
+                                    user.id if user else None,
+                                    admin_ids=config.admin_ids,
+                                )
                                 caption = format_autofilter_caption(meta, file_count=len(files), is_admin=is_admin)
                                 kb = build_autofilter_keyboard(
                                     files=files,
@@ -75,6 +81,7 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
                                     page_size=8,
                                     trailer_url=meta.trailer_url,
                                     is_admin=is_admin,
+                                    file_url_builder=url_builder,
                                 )
                             else:
                                 caption = format_autofilter_caption(meta, file_count=0, is_admin=is_admin)
@@ -166,6 +173,7 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
         if is_admin:
             text += (
                 "\n👑 **Admin Commands:**\n"
+                "• `/admin` — Manage Force-Sub channels/links, Ads ON/OFF, Test Mode, Domain & Ad Scripts\n"
                 "• `/broadcast` — Broadcast message to all bot users with button attachments, live progress & cancel\n"
                 "• `/digest` — Send the Day-End Library Summary immediately\n"
                 "• `/check_releases` — Check and send today's TMDB releases immediately\n"
@@ -215,3 +223,27 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
             await status.edit_text(text)
         except Exception as exc:
             await status.edit_text(f"❌ Error fetching stats: {exc}")
+
+    @app.on_message(filters.command(["admin"]) & filters.private)
+    async def primary_admin_cmd(client: Client, message: Message) -> None:
+        from util.admin_panel import open_admin_panel
+        await open_admin_panel(client, message, extra_admins=config.admin_ids)
+
+    @app.on_callback_query(filters.regex(r"^adm:"))
+    async def primary_admin_cb(client: Client, query: CallbackQuery) -> None:
+        from util.admin_panel import handle_admin_callback
+        await handle_admin_callback(
+            client, query, bot_role="primary", extra_admins=config.admin_ids
+        )
+
+    @app.on_message(
+        filters.private & filters.text & ~filters.command(["admin", "start", "help"]),
+        group=-1,
+    )
+    async def primary_admin_pending_input(client: Client, message: Message) -> None:
+        from util.admin_panel import handle_pending_admin_message
+        handled = await handle_pending_admin_message(
+            client, message, bot_role="primary", extra_admins=config.admin_ids
+        )
+        if handled:
+            raise StopPropagation

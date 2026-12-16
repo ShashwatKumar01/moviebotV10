@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{PAGE_TITLE}} | OnlineMP4</title>
+    <link rel="icon" href="https://img.icons8.com/fluency/96/download.png" type="image/png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    {{AD_HEAD_SCRIPT}}
+    <style>
+        :root {
+            --bg-base: #0b0f19;
+            --bg-card: #151e30;
+            --bg-soft: #1d2942;
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --primary-gradient: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+            --success-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --text-dim: #64748b;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-base);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+        }
+        .ambient-glow {
+            position: fixed; top: 40px; left: 50%; transform: translateX(-50%);
+            width: 80vw; height: 280px;
+            background: radial-gradient(circle, rgba(59, 130, 246, 0.16) 0%, rgba(139, 92, 246, 0.07) 55%, transparent 75%);
+            filter: blur(70px); z-index: 0; pointer-events: none;
+        }
+        .navbar {
+            position: sticky; top: 0; z-index: 50;
+            background: rgba(11, 15, 25, 0.88);
+            backdrop-filter: blur(14px);
+            border-bottom: 1px solid var(--border-subtle);
+            padding: 0.8rem 1.25rem;
+            display: flex; align-items: center; justify-content: space-between;
+        }
+        .brand {
+            display: flex; align-items: center; gap: 0.6rem;
+            text-decoration: none; color: #fff; font-weight: 800; font-size: 1.15rem;
+        }
+        .brand-icon {
+            width: 34px; height: 34px; border-radius: 9px;
+            background: var(--primary-gradient);
+            display: flex; align-items: center; justify-content: center; color: #fff;
+        }
+        .status-chip {
+            font-size: 0.72rem; font-weight: 700; padding: 0.28rem 0.65rem;
+            border-radius: 999px; background: rgba(59, 130, 246, 0.16);
+            color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35);
+        }
+        .main-container {
+            position: relative; z-index: 1;
+            width: 100%; max-width: 640px;
+            margin: 0 auto; padding: 1.25rem 1rem 2rem; flex: 1;
+        }
+        .ad-slot {
+            display: flex; justify-content: center; align-items: center;
+            width: 100%; margin: 0.85rem auto; overflow: hidden;
+            border-radius: 10px;
+        }
+        .ad-slot:empty { display: none; margin: 0; }
+        .gate-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-subtle);
+            border-radius: 20px;
+            padding: 1.6rem 1.35rem;
+            text-align: center;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+        }
+        .file-badge-icon {
+            width: 58px; height: 58px; border-radius: 16px; margin: 0 auto 1rem;
+            background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.3);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.5rem; color: #60a5fa;
+        }
+        .file-title {
+            font-size: 1.08rem; font-weight: 700; word-break: break-word;
+            margin-bottom: 0.65rem; color: #f8fafc;
+        }
+        .meta-row {
+            display: flex; justify-content: center; flex-wrap: wrap; gap: 0.5rem;
+            margin-bottom: 1.25rem;
+        }
+        .pill {
+            font-size: 0.78rem; font-weight: 600; color: var(--text-muted);
+            background: var(--bg-soft); border: 1px solid var(--border-subtle);
+            padding: 0.28rem 0.7rem; border-radius: 999px;
+            display: inline-flex; align-items: center; gap: 0.4rem;
+        }
+        .pill.test {
+            color: #fbbf24; border-color: rgba(245, 158, 11, 0.35);
+            background: rgba(245, 158, 11, 0.12);
+        }
+        .action-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem;
+            width: 100%; padding: 0.95rem 1.25rem; border-radius: 14px;
+            border: none; cursor: pointer; text-decoration: none;
+            font-weight: 800; font-size: 1rem; color: #fff;
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .action-btn:active { transform: scale(0.98); }
+        .btn-generate {
+            background: var(--primary-gradient);
+            box-shadow: 0 8px 24px rgba(59, 130, 246, 0.35);
+        }
+        .btn-unlock {
+            background: var(--success-gradient);
+            box-shadow: 0 8px 26px rgba(16, 185, 129, 0.38);
+            animation: pulseGlow 1.8s infinite;
+        }
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 8px 24px rgba(16, 185, 129, 0.35); }
+            50% { box-shadow: 0 8px 32px rgba(16, 185, 129, 0.65); }
+        }
+        .timer-box {
+            display: none; background: var(--bg-soft);
+            border: 1px solid var(--border-subtle); border-radius: 14px;
+            padding: 1rem; margin-top: 0.5rem;
+        }
+        .timer-text { font-size: 0.95rem; font-weight: 700; margin-bottom: 0.65rem; color: #e2e8f0; }
+        .progress-track {
+            width: 100%; height: 10px; border-radius: 999px;
+            background: rgba(255, 255, 255, 0.08); overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%; width: 0%; border-radius: 999px;
+            background: var(--primary-gradient); transition: width 0.25s linear;
+        }
+        .helper-note {
+            margin-top: 1.15rem; padding: 0.85rem 1rem; border-radius: 12px;
+            background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-subtle);
+            font-size: 0.82rem; color: var(--text-muted); text-align: left;
+            display: flex; gap: 0.65rem; align-items: flex-start;
+        }
+        .error-text { color: #f87171; font-size: 0.88rem; margin-top: 0.75rem; display: none; }
+        .footer {
+            position: relative; z-index: 1;
+            border-top: 1px solid var(--border-subtle); padding: 1.1rem;
+            text-align: center; color: var(--text-dim); font-size: 0.78rem;
+        }
+        .footer a { color: var(--text-muted); text-decoration: none; margin: 0 0.5rem; }
+    </style>
+</head>
+<body>
+    <div class="ambient-glow"></div>
+
+    <header class="navbar">
+        <a href="/" class="brand">
+            <div class="brand-icon"><i class="fa-solid fa-play"></i></div>
+            <span>OnlineMP4</span>
+        </a>
+        <span class="status-chip"><i class="fa-solid fa-bolt"></i> Fast File Link</span>
+    </header>
+
+    <main class="main-container">
+        <div class="ad-slot">{{AD_TOP_HTML}}</div>
+
+        <section class="gate-card">
+            <div class="file-badge-icon">
+                <i class="fa-solid fa-file-video"></i>
+            </div>
+            <h1 class="file-title">{{FILE_NAME}}</h1>
+
+            <div class="meta-row">
+                <span class="pill"><i class="fa-solid fa-hard-drive"></i> {{FILE_SIZE}}</span>
+                <span class="pill"><i class="fa-solid fa-shield-halved"></i> Telegram Direct Delivery</span>
+                {{TEST_BADGE}}
+            </div>
+
+            <div id="stepStartBox">
+                <button type="button" id="generateBtn" class="action-btn btn-generate" onclick="startVerification()">
+                    <i class="fa-solid fa-bolt"></i>
+                    <span>Tap to Generate File Link</span>
+                </button>
+            </div>
+
+            <div id="timerBox" class="timer-box">
+                <div class="timer-text" id="timerLabel">Preparing your link... <span id="secLeft">{{TIMER_SECONDS}}</span>s</div>
+                <div class="progress-track">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+            </div>
+
+            <div id="unlockBox" style="display: none;">
+                <a id="botUnlockBtn" href="#" class="action-btn btn-unlock">
+                    <i class="fa-brands fa-telegram"></i>
+                    <span>Open in Bot &amp; Get File</span>
+                </a>
+            </div>
+
+            <div id="gateError" class="error-text"></div>
+
+            <div class="ad-slot">{{AD_MID_HTML}}</div>
+
+            <div class="helper-note">
+                <i class="fa-solid fa-circle-info" style="color:#60a5fa; margin-top: 2px;"></i>
+                <div>
+                    Tap the button above once, wait a few seconds while your secure Telegram link prepares, then tap <strong>Open in Bot &amp; Get File</strong>.
+                </div>
+            </div>
+        </section>
+
+        <div class="ad-slot">{{AD_BOTTOM_HTML}}</div>
+    </main>
+
+    <footer class="footer">
+        <div style="margin-bottom: 0.35rem;">
+            <a href="/">Home</a>
+            <a href="/privacy">Privacy</a>
+            <a href="/terms">Terms</a>
+            <a href="/dmca">DMCA</a>
+        </div>
+        <p>&copy; 2026 OnlineMP4 • Fast Media &amp; Link Utility</p>
+    </footer>
+
+    <script>
+        const CHALLENGE_TOKEN = {{CHALLENGE_JSON}};
+        const TOTAL_WAIT = {{TIMER_SECONDS}};
+        const DIRECT_LINK_URL = {{DIRECT_LINK_JSON}};
+        const INSTANT_BOT_URL = {{INSTANT_BOT_JSON}};
+        let started = false;
+
+        (function init() {
+            if (INSTANT_BOT_URL) {
+                showUnlockedLink(INSTANT_BOT_URL);
+            }
+        })();
+
+        function showUnlockedLink(botUrl) {
+            document.getElementById('stepStartBox').style.display = 'none';
+            document.getElementById('timerBox').style.display = 'none';
+            const btn = document.getElementById('botUnlockBtn');
+            btn.href = botUrl;
+            document.getElementById('unlockBox').style.display = 'block';
+        }
+
+        function startVerification() {
+            if (started) return;
+            started = true;
+
+            if (DIRECT_LINK_URL) {
+                try { window.open(DIRECT_LINK_URL, '_blank', 'noopener'); } catch (e) {}
+            }
+
+            document.getElementById('stepStartBox').style.display = 'none';
+            document.getElementById('timerBox').style.display = 'block';
+            document.getElementById('gateError').style.display = 'none';
+
+            let elapsedMs = 0;
+            const totalMs = Math.max(1, TOTAL_WAIT) * 1000;
+            const tickMs = 200;
+            const secEl = document.getElementById('secLeft');
+            const fillEl = document.getElementById('progressFill');
+
+            const timer = setInterval(() => {
+                elapsedMs += tickMs;
+                const pct = Math.min(100, (elapsedMs / totalMs) * 100);
+                fillEl.style.width = pct.toFixed(1) + '%';
+                const left = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
+                secEl.textContent = String(left);
+
+                if (elapsedMs >= totalMs) {
+                    clearInterval(timer);
+                    document.getElementById('timerLabel').textContent = 'Finalizing Telegram link...';
+                    requestUnlock();
+                }
+            }, tickMs);
+        }
+
+        async function requestUnlock() {
+            try {
+                const resp = await fetch('/api/gate-unlock', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ challenge: CHALLENGE_TOKEN })
+                });
+                const data = await resp.json();
+                if (resp.ok && data.ok && data.bot_url) {
+                    showUnlockedLink(data.bot_url);
+                    return;
+                }
+                if (data.wait_seconds && data.wait_seconds > 0) {
+                    setTimeout(requestUnlock, data.wait_seconds * 1000);
+                    return;
+                }
+                const errEl = document.getElementById('gateError');
+                errEl.textContent = data.error || 'Verification expired. Please go back to the bot and click the link again.';
+                errEl.style.display = 'block';
+                document.getElementById('timerBox').style.display = 'none';
+            } catch (err) {
+                const errEl = document.getElementById('gateError');
+                errEl.textContent = 'Network error. Tap retry below.';
+                errEl.style.display = 'block';
+                started = false;
+                document.getElementById('stepStartBox').style.display = 'block';
+                document.getElementById('generateBtn').innerHTML = '<i class="fa-solid fa-rotate-right"></i><span>Retry Unlock</span>';
+            }
+        }
+    </script>
+    {{AD_SOCIAL_SCRIPT}}
+</body>
+</html>

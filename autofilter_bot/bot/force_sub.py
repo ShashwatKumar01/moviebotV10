@@ -152,13 +152,22 @@ def _force_sub_chat_ref_for(raw: str) -> str | int | None:
 
 
 def get_force_sub_targets(config: Config) -> list[dict[str, Any]]:
-    """Build structured targets from config.auth_channels and config.auth_channel_invite_urls."""
-    targets: list[dict[str, Any]] = []
-    invites = list(config.auth_channel_invite_urls)
+    """Build structured targets from runtime DB override or env config."""
+    from util import runtime_config
+    override = runtime_config.get_primary_auth_override()
+    if override is not None:
+        raw_channels = [item.get("target", "") for item in override]
+        invites = [item.get("url", "") for item in override]
+    else:
+        raw_channels = list(getattr(config, "auth_channels", ()) or ())
+        invites = list(getattr(config, "auth_channel_invite_urls", ()) or ())
 
-    for idx, raw_val in enumerate(config.auth_channels):
+    targets: list[dict[str, Any]] = []
+    for idx, raw_val in enumerate(raw_channels):
         raw_str = str(raw_val).strip()
-        invite = invites[idx] if idx < len(invites) else ""
+        if not raw_str:
+            continue
+        invite = str(invites[idx] if idx < len(invites) else "").strip()
         ref = _force_sub_chat_ref_for(raw_str)
         url = invite or _force_sub_join_url_for(raw_str)
         targets.append({
@@ -341,6 +350,16 @@ async def get_missing_force_sub(
     db: Database | None = None,
 ) -> list[dict[str, Any]]:
     """Return all channels the user has NOT joined or sent a request to."""
+    from util import runtime_config
+    await runtime_config.load_runtime_config()
+    try:
+        from info import FORCE_SUB_CHECK_ADMINS as _ENV_ADM
+    except Exception:
+        _ENV_ADM = True
+    if not runtime_config.get_force_sub_check_admins(_ENV_ADM):
+        if user_id and int(user_id) in set(getattr(config, "admin_ids", ()) or ()):
+            return []
+
     targets = get_force_sub_targets(config)
     if not targets:
         return []
