@@ -25,7 +25,7 @@ _DEFAULT_STATE: dict[str, Any] = {
     "ads_enabled": True,              # Master switch: False disables ads everywhere
     "ads_admin_only": True,           # True = Test Mode (only admins see ads/gate)
     "ads_frequency": "per_file",      # "per_file" | "verify_12h" | "verify_24h"
-    "ads_timer_seconds": 8,           # Gate countdown seconds (3..30)
+    "ads_timer_seconds": 0,           # 0 = instant link (no wait); 1..30 = countdown seconds
     "web_ads_enabled": True,          # Ad slots on req.html / dl.html
     "miniapp_player_enabled": True,   # Telegram Mini App WebApp player button in Secondary Bot
     "monetag_zone_id": "",            # Monetag Telegram Mini App zone id (e.g. "12508981")
@@ -71,7 +71,7 @@ def _init_env_defaults() -> None:
         _STATE["ads_frequency"] = freq
     timer_raw = os.getenv("ADS_TIMER_SECONDS")
     if timer_raw and timer_raw.strip().isdigit():
-        _STATE["ads_timer_seconds"] = max(3, min(30, int(timer_raw.strip())))
+        _STATE["ads_timer_seconds"] = max(0, min(30, int(timer_raw.strip())))
     gate_url = (os.getenv("GATE_BASE_URL") or "").strip()
     if gate_url:
         _STATE["gate_base_url"] = gate_url.rstrip("/")
@@ -142,7 +142,7 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
             _STATE[key] = val if val in ("per_file", "verify_12h", "verify_24h") else default_val
         elif key == "ads_timer_seconds":
             try:
-                _STATE[key] = max(3, min(30, int(val)))
+                _STATE[key] = max(0, min(30, int(val)))
             except (TypeError, ValueError):
                 _STATE[key] = default_val
         elif key == "auto_delete_seconds":
@@ -285,9 +285,9 @@ def get_ads_frequency() -> str:
 
 def get_ads_timer_seconds() -> int:
     try:
-        return max(3, min(30, int(_STATE.get("ads_timer_seconds", 8))))
+        return max(0, min(30, int(_STATE.get("ads_timer_seconds", 0))))
     except (TypeError, ValueError):
-        return 8
+        return 0
 
 
 def is_web_ads_enabled() -> bool:

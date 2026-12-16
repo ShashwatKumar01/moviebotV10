@@ -1309,6 +1309,16 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertIn("<script>pop()</script>", gate_html_adm)
             self.assertIn("Tap to Generate File Link", gate_html_adm)
 
+            # With 0s Instant mode + ads enabled: ads render on page AND direct go_ link unlocks immediately
+            run_sync(runtime_config.update_runtime_config({"ads_timer_seconds": 0}))
+            gate_html_instant = run_sync(render_gate_page(
+                tok_part, gate_data, file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot"
+            ))
+            self.assertIn("<script>pop()</script>", gate_html_instant)
+            self.assertIn("t.me/iMoviesMagic_Bot?start=go_", gate_html_instant)
+            self.assertIn('<div id="stepStartBox" style="display: none;">', gate_html_instant)
+            self.assertIn('<div id="unlockBox" style="display: block;">', gate_html_instant)
+
             # Non-admin hitting a gate URL during Admin-Only Test Mode gets instant unlock without ads
             non_adm_url = ad_gate.build_gate_url("file", "ABC123FILEID", file_bot_username="iMoviesMagic_Bot", user_id=202)
             non_adm_data = ad_gate.decode_gate_token(non_adm_url.split("/f/", 1)[1])

@@ -216,20 +216,22 @@ async def send_ad_gate_prompt(client, user_id: int, mention: str, target_type: s
         except Exception:
             pass
 
+    wait_tag = f" ({timer_s}s)" if timer_s > 0 else ""
     text = (
         f"👋 <b>Hey {mention}!</b>\n"
         f"{details_line}\n"
-        f"⚡ <b>Quick 1-Step Unlock ({timer_s}s):</b>\n"
-        "Tap the button below to generate your direct bot file link.\n\n"
+        f"⚡ <b>Quick File Link{wait_tag}:</b>\n"
+        "Tap the button below to get your movie file directly in the bot.\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
-        f"⚡ <b>तेज़ 1-स्टेप अनलॉक ({timer_s}s):</b>\n"
+        f"⚡ <b>तेज़ मूवी लिंक{wait_tag}:</b>\n"
         "नीचे दिए गए बटन पर क्लिक करें और तुरंत अपनी मूवी फाइल पाएं!"
     )
+    btn_label = f"🚀 Unlock & Get File ({timer_s}s)" if timer_s > 0 else "🚀 Get Movie File"
     await client.send_message(
         chat_id=user_id,
         text=text,
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"🚀 Unlock & Get File ({timer_s}s)", url=gate_url)
+            InlineKeyboardButton(btn_label, url=gate_url)
         ]]),
         parse_mode=enums.ParseMode.HTML,
         disable_web_page_preview=True,

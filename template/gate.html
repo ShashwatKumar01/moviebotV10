@@ -259,7 +259,7 @@
                     {{TEST_BADGE}}
                 </div>
 
-                <div id="stepStartBox">
+                <div id="stepStartBox" style="{{STEP_START_STYLE}}">
                     <button type="button" id="generateBtn" class="action-btn btn-generate" onclick="startVerification()">
                         <i class="fa-solid fa-bolt"></i>
                         <span>Tap to Generate File Link</span>
@@ -289,8 +289,8 @@
                     </div>
                 </div>
 
-                <div id="unlockBox" style="display: none;">
-                    <a id="botUnlockBtn" href="#" class="action-btn btn-unlock">
+                <div id="unlockBox" style="{{UNLOCK_STYLE}}">
+                    <a id="botUnlockBtn" href="{{INSTANT_BOT_HREF}}" class="action-btn btn-unlock">
                         <i class="fa-brands fa-telegram"></i>
                         <span>Open in Bot &amp; Get File</span>
                     </a>

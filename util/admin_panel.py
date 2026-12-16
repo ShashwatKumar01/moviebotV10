@@ -221,6 +221,7 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
     admin_only = bool(snap.get("ads_admin_only"))
     freq = runtime_config.get_ads_frequency()
     timer_s = runtime_config.get_ads_timer_seconds()
+    timer_label = "Instant (0s — No Wait)" if timer_s <= 0 else f"{timer_s} seconds"
     web_ads = bool(snap.get("web_ads_enabled"))
     miniapp_on = runtime_config.is_miniapp_player_enabled()
     monetag_zone = runtime_config.get_monetag_zone_id()
@@ -236,7 +237,7 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
         f"• <b>Master Ads Switch:</b> {'✅ ON' if ads_on else '❌ OFF'}\n"
         f"• <b>Audience Mode:</b> {'🧪 Admin Test Only (Regular users unaffected)' if admin_only else '🌍 All Users (LIVE)'}\n"
         f"• <b>Frequency:</b> {freq_desc}\n"
-        f"• <b>1-Page Countdown Timer:</b> <code>{timer_s} seconds</code>\n"
+        f"• <b>1-Page Countdown Timer:</b> <code>{timer_label}</code>\n"
         f"• <b>Web Stream & Download Ads (req/dl):</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
         f"• <b>Mini App WebApp Player:</b> {'✅ ON' if miniapp_on else '❌ OFF'} "
         f"(Monetag Zone: <code>{_html.escape(monetag_zone or 'Not Set')}</code>)\n\n"
@@ -273,14 +274,14 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
         ],
         [
             InlineKeyboardButton("➖ -2s", callback_data="adm:ads_timer:-2"),
-            InlineKeyboardButton(f"⏱ {timer_s}s", callback_data="adm:noop"),
+            InlineKeyboardButton(f"⏱ {timer_s}s" if timer_s > 0 else "⏱ 0s (Instant)", callback_data="adm:noop"),
             InlineKeyboardButton("➕ +2s", callback_data="adm:ads_timer:+2"),
         ],
         [
+            InlineKeyboardButton("⚡ 0s (No Wait)", callback_data="adm:ads_set_t:0"),
             InlineKeyboardButton("⚡ 5s", callback_data="adm:ads_set_t:5"),
             InlineKeyboardButton("⚡ 8s", callback_data="adm:ads_set_t:8"),
             InlineKeyboardButton("⚡ 10s", callback_data="adm:ads_set_t:10"),
-            InlineKeyboardButton("⚡ 12s", callback_data="adm:ads_set_t:12"),
         ],
         [
             InlineKeyboardButton("🔄 Reset 12h/24h Verify Passes", callback_data="adm:ads_reset_passes"),
@@ -717,17 +718,17 @@ async def handle_admin_callback(
 
     if data.startswith("adm:ads_timer:"):
         delta = int(data.split(":")[-1])
-        new_val = max(3, min(30, runtime_config.get_ads_timer_seconds() + delta))
+        new_val = max(0, min(30, runtime_config.get_ads_timer_seconds() + delta))
         await runtime_config.update_runtime_config({"ads_timer_seconds": new_val})
-        await query.answer(f"Timer: {new_val}s")
+        await query.answer("Timer: Instant (0s)" if new_val == 0 else f"Timer: {new_val}s")
         text, kb = _build_ads_view()
         await _edit_or_send(query, text, kb)
         return
 
     if data.startswith("adm:ads_set_t:"):
-        new_val = max(3, min(30, int(data.split(":")[-1])))
+        new_val = max(0, min(30, int(data.split(":")[-1])))
         await runtime_config.update_runtime_config({"ads_timer_seconds": new_val})
-        await query.answer(f"Timer set to {new_val}s")
+        await query.answer("Timer set to Instant (0s)" if new_val == 0 else f"Timer set to {new_val}s")
         text, kb = _build_ads_view()
         await _edit_or_send(query, text, kb)
         return

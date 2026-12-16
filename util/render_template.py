@@ -160,9 +160,9 @@ async def render_gate_page(
 
     instant_bot_url = ""
     challenge_token = ""
-    if not include_ads:
-        # Ads turned OFF globally (or non-admin hit a stale link while Admin-Only mode is active):
-        # unlock immediately with zero wait and zero ads.
+    if not include_ads or timer_s <= 0:
+        # Either ads are disabled/bypassed OR timer is 0s (Instant mode):
+        # render direct `Open in Bot & Get File` CTA immediately with zero countdown wait.
         unlock_id = await ad_gate.mint_unlock_token(gate_data)
         safe_bot = (file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@")
         instant_bot_url = f"https://t.me/{safe_bot}?start=go_{unlock_id}"
@@ -189,6 +189,9 @@ async def render_gate_page(
     html_text = html_text.replace("{{CHALLENGE_JSON}}", json.dumps(challenge_token))
     html_text = html_text.replace("{{DIRECT_LINK_JSON}}", json.dumps(direct_link))
     html_text = html_text.replace("{{INSTANT_BOT_JSON}}", json.dumps(instant_bot_url))
+    html_text = html_text.replace("{{STEP_START_STYLE}}", "display: none;" if instant_bot_url else "")
+    html_text = html_text.replace("{{UNLOCK_STYLE}}", "display: block;" if instant_bot_url else "display: none;")
+    html_text = html_text.replace("{{INSTANT_BOT_HREF}}", _html.escape(instant_bot_url or "#"))
 
     return inject_ad_slots(html_text, include_ads=include_ads)
 
