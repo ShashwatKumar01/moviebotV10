@@ -22,7 +22,7 @@ from Script import script
 from database.connections_mdb import active_connection, all_connections, delete_connection, if_active, make_active, \
     make_inactive
 from info import *
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, ForceReply, Message
+from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, ForceReply, WebAppInfo
 from pyrogram import Client, filters, enums
 from pyrogram.errors import FloodWait, UserIsBlocked, MessageNotModified, PeerIdInvalid
 from utils import get_size, is_subscribed, has_auth_channels, get_poster, search_gagala, temp, get_settings, save_group_settings, sanitize_caption, format_file_caption
@@ -1331,14 +1331,30 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('▶ Stream Online', url=lazy_stream)]])
             )
             share_file_url = f"https://t.me/share/url?url=https://t.me/{temp.U_NAME}?start=files_{file_id}&text=Download%20File"
+            reply_rows = []
+            can_miniapp = (
+                runtime_config.is_miniapp_player_enabled()
+                and lazy_stream.startswith("https://")
+                and getattr(getattr(query.message, "chat", None), "type", None) == enums.ChatType.PRIVATE
+            )
+            if can_miniapp:
+                miniapp_url = f"{lazy_stream}&webapp=1"
+                reply_rows.append([
+                    InlineKeyboardButton('🎬 Watch in Mini App', web_app=WebAppInfo(url=miniapp_url))
+                ])
+                reply_rows.append([
+                    InlineKeyboardButton('🌐 Browser Player', url=lazy_stream),
+                    InlineKeyboardButton("↗️ Share File", url=share_file_url),
+                ])
+            else:
+                reply_rows.append([InlineKeyboardButton('▶ Stream Online', url=lazy_stream)])
+                reply_rows.append([InlineKeyboardButton("↗️ Share File", url=share_file_url)])
+
             await query.message.reply_text(
                 text="•• ꜱᴛʀᴇᴀᴍ ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ 🎬",
                 quote=True,
                 disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton('▶ Stream Online', url=lazy_stream)],
-                    [InlineKeyboardButton("↗️ Share File", url=share_file_url)]
-                ])
+                reply_markup=InlineKeyboardMarkup(reply_rows),
             )
         except Exception as e:
             print(e)  # print the error message

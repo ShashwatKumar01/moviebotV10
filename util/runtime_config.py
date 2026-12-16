@@ -27,7 +27,10 @@ _DEFAULT_STATE: dict[str, Any] = {
     "ads_frequency": "per_file",      # "per_file" | "verify_12h" | "verify_24h"
     "ads_timer_seconds": 8,           # Gate countdown seconds (3..30)
     "web_ads_enabled": True,          # Ad slots on req.html / dl.html
-    "gate_base_url": "",              # e.g. "https://onlinemp4.com" (blank = fallback env/request)
+    "miniapp_player_enabled": True,   # Telegram Mini App WebApp player button in Secondary Bot
+    "monetag_zone_id": "",            # Monetag Telegram Mini App zone id (e.g. "12508981")
+    "monetag_sdk_fn": "",             # Monetag SDK callback (e.g. "show_12508981")
+    "gate_base_url": "",              # e.g. "https://go.onlinemp4.com" (blank = fallback env/request)
     "auto_delete_seconds": None,      # None = fallback to env AUTO_DELETE_SECONDS
     "ad_head_script": "",             # <head> script (e.g. Popunder / Monetag MultiTag)
     "ad_social_script": "",           # Footer script (e.g. Social Bar / In-Page Push)
@@ -72,6 +75,12 @@ def _init_env_defaults() -> None:
     gate_url = (os.getenv("GATE_BASE_URL") or "").strip()
     if gate_url:
         _STATE["gate_base_url"] = gate_url.rstrip("/")
+    mz = (os.getenv("MONETAG_ZONE_ID") or "").strip()
+    if mz:
+        _STATE["monetag_zone_id"] = mz
+    ms = (os.getenv("MONETAG_SDK_FN") or "").strip()
+    if ms:
+        _STATE["monetag_sdk_fn"] = ms
 
 
 _init_env_defaults()
@@ -124,7 +133,7 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
         val = doc[key]
         if key in ("primary_auth_channels", "secondary_auth_channels"):
             _STATE[key] = _clean_channel_list(val)
-        elif key in ("ads_enabled", "ads_admin_only", "web_ads_enabled"):
+        elif key in ("ads_enabled", "ads_admin_only", "web_ads_enabled", "miniapp_player_enabled"):
             if val is not None:
                 _STATE[key] = bool(val)
         elif key == "force_sub_check_admins":
@@ -283,6 +292,38 @@ def get_ads_timer_seconds() -> int:
 
 def is_web_ads_enabled() -> bool:
     return bool(_STATE.get("web_ads_enabled", True))
+
+
+def is_miniapp_player_enabled() -> bool:
+    return bool(_STATE.get("miniapp_player_enabled", True))
+
+
+def get_monetag_zone_id() -> str:
+    val = str(_STATE.get("monetag_zone_id") or "").strip()
+    if not val:
+        val = str(os.getenv("MONETAG_ZONE_ID") or "").strip()
+    return val
+
+
+def get_monetag_sdk_fn() -> str:
+    val = str(_STATE.get("monetag_sdk_fn") or "").strip()
+    if not val:
+        val = str(os.getenv("MONETAG_SDK_FN") or "").strip()
+    if not val:
+        zone = get_monetag_zone_id()
+        if zone and zone.isdigit():
+            return f"show_{zone}"
+    return val
+
+
+def get_monetag_sdk_script() -> str:
+    zone = get_monetag_zone_id()
+    fn = get_monetag_sdk_fn()
+    if not zone:
+        return ""
+    if fn:
+        return f"<script src='https://libtl.com/sdk.js' data-zone='{zone}' data-sdk='{fn}'></script>"
+    return f"<script src='https://libtl.com/sdk.js' data-zone='{zone}'></script>"
 
 
 def get_gate_base_url(fallback_request_base: str = "") -> str:

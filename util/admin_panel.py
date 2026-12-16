@@ -222,6 +222,8 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
     freq = runtime_config.get_ads_frequency()
     timer_s = runtime_config.get_ads_timer_seconds()
     web_ads = bool(snap.get("web_ads_enabled"))
+    miniapp_on = runtime_config.is_miniapp_player_enabled()
+    monetag_zone = runtime_config.get_monetag_zone_id()
 
     freq_desc = {
         "per_file": "Per File Link (Har deep bot file link 1-page gate se jaayega)",
@@ -235,8 +237,10 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
         f"• <b>Audience Mode:</b> {'🧪 Admin Test Only (Regular users unaffected)' if admin_only else '🌍 All Users (LIVE)'}\n"
         f"• <b>Frequency:</b> {freq_desc}\n"
         f"• <b>1-Page Countdown Timer:</b> <code>{timer_s} seconds</code>\n"
-        f"• <b>Web Stream & Download Ads (req/dl):</b> {'✅ ON' if web_ads else '❌ OFF'}\n\n"
-        "<i>Recommended flow: Pehle 'Admin Test Only' mein onlinemp4.com par ads test karein, "
+        f"• <b>Web Stream & Download Ads (req/dl):</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
+        f"• <b>Mini App WebApp Player:</b> {'✅ ON' if miniapp_on else '❌ OFF'} "
+        f"(Monetag Zone: <code>{_html.escape(monetag_zone or 'Not Set')}</code>)\n\n"
+        "<i>Recommended flow: Pehle 'Admin Test Only' mein go.onlinemp4.com par ads test karein, "
         "sab ok lage tab 'All Users (LIVE)' switch karein.</i>"
     )
 
@@ -259,6 +263,12 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton(
                 f"Web Stream Ads: {'✅ ON' if web_ads else '❌ OFF'}",
                 callback_data="adm:ads_toggle_web",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                f"📱 Mini App Player: {'✅ ON' if miniapp_on else '❌ OFF'}",
+                callback_data="adm:ads_toggle_miniapp",
             ),
         ],
         [
@@ -286,22 +296,27 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
 def _build_codes_view() -> tuple[str, InlineKeyboardMarkup]:
     snippets = runtime_config.get_ad_snippets()
     gate_url = runtime_config.get_gate_base_url() or "Not Set"
+    m_zone = runtime_config.get_monetag_zone_id()
+    m_fn = runtime_config.get_monetag_sdk_fn()
 
     text = (
         "🌐 <b>Gate Domain & Adsterra/Monetag Script Slots</b>\n\n"
         f"• <b>Gate Domain URL:</b> <code>{_html.escape(gate_url)}</code>\n"
+        f"• <b>Monetag Mini App Zone:</b> <code>{_html.escape(m_zone or 'Not Set')}</code> "
+        f"(<code>{_html.escape(m_fn or '-')}</code>)\n"
         f"• <b>Head / Popunder Script:</b> {_format_slot_badge(snippets['ad_head_script'])}\n"
         f"• <b>Social Bar Script:</b> {_format_slot_badge(snippets['ad_social_script'])}\n"
         f"• <b>Top Banner HTML:</b> {_format_slot_badge(snippets['ad_top_html'])}\n"
         f"• <b>Mid Native Banner HTML:</b> {_format_slot_badge(snippets['ad_mid_html'])}\n"
-        f"• <b>Bottom Banner HTML:</b> {_format_slot_badge(snippets['ad_bottom_html'])}\n"
+        f"• <b>Bottom / Rail Banner HTML:</b> {_format_slot_badge(snippets['ad_bottom_html'])}\n"
         f"• <b>Direct / Smartlink URL:</b> {_format_slot_badge(snippets['ad_direct_link'])}\n\n"
         "<i>Kisi bhi slot ko update karne ke liye button tap karein aur script/URL reply karein "
         "(hatane ke liye <code>clear</code> bhejein).</i>"
     )
 
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🌐 Set Gate Domain (e.g. onlinemp4.com)", callback_data="adm:set_code:gate_base_url")],
+        [InlineKeyboardButton("🌐 Set Gate Domain (e.g. go.onlinemp4.com)", callback_data="adm:set_code:gate_base_url")],
+        [InlineKeyboardButton("📱 Set Monetag Mini App SDK / Zone", callback_data="adm:set_code:monetag_zone_id")],
         [
             InlineKeyboardButton("🔥 Head / Popunder", callback_data="adm:set_code:ad_head_script"),
             InlineKeyboardButton("💬 Social Bar", callback_data="adm:set_code:ad_social_script"),
@@ -311,7 +326,7 @@ def _build_codes_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton("📦 Mid Native", callback_data="adm:set_code:ad_mid_html"),
         ],
         [
-            InlineKeyboardButton("⬇️ Bottom Banner", callback_data="adm:set_code:ad_bottom_html"),
+            InlineKeyboardButton("⬇️ Bottom / Rail Banner", callback_data="adm:set_code:ad_bottom_html"),
             InlineKeyboardButton("🔗 Direct Link URL", callback_data="adm:set_code:ad_direct_link"),
         ],
         [
@@ -692,6 +707,14 @@ async def handle_admin_callback(
         await _edit_or_send(query, text, kb)
         return
 
+    if data == "adm:ads_toggle_miniapp":
+        curr = runtime_config.is_miniapp_player_enabled()
+        await runtime_config.update_runtime_config({"miniapp_player_enabled": not curr})
+        await query.answer(f"Mini App Player: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
     if data.startswith("adm:ads_timer:"):
         delta = int(data.split(":")[-1])
         new_val = max(3, min(30, runtime_config.get_ads_timer_seconds() + delta))
@@ -727,12 +750,13 @@ async def handle_admin_callback(
     if data.startswith("adm:set_code:"):
         field = data.split(":", 2)[2]
         labels = {
-            "gate_base_url": ("🌐 Gate Domain URL", "Send your domain URL, e.g. <code>https://onlinemp4.com</code> (or <code>clear</code>):"),
+            "gate_base_url": ("🌐 Gate Domain URL", "Send your domain URL, e.g. <code>https://go.onlinemp4.com</code> (or <code>clear</code>):"),
+            "monetag_zone_id": ("📱 Monetag Telegram Mini App Zone", "Paste your Monetag Zone ID (e.g. <code>12508981</code>) OR paste the full <code>&lt;script data-zone='...' data-sdk='...'&gt;</code> tag (or send <code>clear</code>):"),
             "ad_head_script": ("🔥 Head / Popunder Script", "Paste the <code>&lt;script&gt;...&lt;/script&gt;</code> code for Head / Popunder (or send <code>clear</code>):"),
             "ad_social_script": ("💬 Social Bar Script", "Paste the Adsterra Social Bar <code>&lt;script&gt;...&lt;/script&gt;</code> code (or send <code>clear</code>):"),
             "ad_top_html": ("🖼 Top Banner HTML", "Paste your Top Banner HTML/script snippet (or send <code>clear</code>):"),
             "ad_mid_html": ("📦 Mid Native Banner HTML", "Paste your Native / Mid Banner HTML/script snippet (or send <code>clear</code>):"),
-            "ad_bottom_html": ("⬇️ Bottom Banner HTML", "Paste your Bottom Banner HTML/script snippet (or send <code>clear</code>):"),
+            "ad_bottom_html": ("⬇️ Bottom / Rail Banner HTML", "Paste your Bottom/Rail Banner HTML/script snippet (or send <code>clear</code>):"),
             "ad_direct_link": ("🔗 Direct / Smartlink URL", "Paste your Direct Link URL (<code>https://...</code>) or send <code>clear</code>:"),
         }
         if field not in labels:
@@ -905,6 +929,24 @@ async def handle_pending_admin_message(
             val = val.rstrip("/")
         if field == "ad_direct_link" and val and not val.startswith(("http://", "https://")):
             await message.reply_text("❌ Direct Link must start with `https://` or `http://`. Try again from /admin.")
+            return True
+
+        if field == "monetag_zone_id":
+            if not val:
+                await runtime_config.update_runtime_config({"monetag_zone_id": "", "monetag_sdk_fn": ""})
+            else:
+                z_match = re.search(r"data-zone=['\"]?(\d+)['\"]?", val)
+                s_match = re.search(r"data-sdk=['\"]?([A-Za-z0-9_]+)['\"]?", val)
+                zone_val = z_match.group(1) if z_match else val.strip()
+                sdk_val = s_match.group(1) if s_match else (f"show_{zone_val}" if zone_val.isdigit() else "")
+                await runtime_config.update_runtime_config({"monetag_zone_id": zone_val, "monetag_sdk_fn": sdk_val})
+            text, kb = _build_codes_view()
+            await message.reply_text(
+                f"✅ Updated Monetag Mini App SDK!\n\n{text}",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
             return True
 
         await runtime_config.update_runtime_config({field: val})

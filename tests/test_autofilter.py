@@ -11,18 +11,27 @@ if hasattr(sys.stdout, "reconfigure"):
 mock_pyrogram = MagicMock()
 mock_types = MagicMock()
 
+class MockWebAppInfo:
+    def __init__(self, url=None):
+        self.url = url
+
+
 class MockButton:
-    def __init__(self, text, url=None, callback_data=None):
+    def __init__(self, text, url=None, callback_data=None, web_app=None):
         self.text = text
         self.url = url
         self.callback_data = callback_data
+        self.web_app = web_app
+
 
 class MockMarkup:
     def __init__(self, inline_keyboard):
         self.inline_keyboard = inline_keyboard
 
+
 mock_types.InlineKeyboardButton = MockButton
 mock_types.InlineKeyboardMarkup = MockMarkup
+mock_types.WebAppInfo = MockWebAppInfo
 
 class MockRPCError(Exception):
     pass
@@ -1379,16 +1388,104 @@ class TestAutoFilterCore(unittest.TestCase):
 
             # Gate domain input normalization
             runtime_config.set_pending_admin_input("secondary", 555, "set_code", {"field": "gate_base_url"})
-            msg.text = "onlinemp4.com/"
+            msg.text = "go.onlinemp4.com/"
             consumed2 = run_sync(admin_panel.handle_pending_admin_message(client, msg, bot_role="secondary", extra_admins={555}))
             self.assertTrue(consumed2)
-            self.assertEqual(runtime_config.get_gate_base_url(), "https://onlinemp4.com")
+            self.assertEqual(runtime_config.get_gate_base_url(), "https://go.onlinemp4.com")
+
+            # Monetag script / zone parsing via /admin
+            runtime_config.set_pending_admin_input("secondary", 555, "set_code", {"field": "monetag_zone_id"})
+            msg.text = "<script src='//libtl.com/sdk.js' data-zone='12508981' data-sdk='show_12508981'></script>"
+            consumed3 = run_sync(admin_panel.handle_pending_admin_message(client, msg, bot_role="secondary", extra_admins={555}))
+            self.assertTrue(consumed3)
+            self.assertEqual(runtime_config.get_monetag_zone_id(), "12508981")
+            self.assertEqual(runtime_config.get_monetag_sdk_fn(), "show_12508981")
+            self.assertIn("data-zone='12508981'", runtime_config.get_monetag_sdk_script())
 
             # Reset back to env defaults
             run_sync(runtime_config.update_runtime_config({"primary_auth_channels": None, "secondary_auth_channels": None}))
             reset_targets = get_force_sub_targets(cfg)
             self.assertEqual(len(reset_targets), 1)
             self.assertEqual(reset_targets[0]["ref"], -100111)
+        runtime_config.reset_runtime_state_for_tests()
+
+    def test_miniapp_stream_page_rendering_and_monetag(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from util import ad_gate, runtime_config
+        from util.render_template import render_page
+
+        def run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as exc:
+                return exc.value
+            finally:
+                coro.close()
+
+        runtime_config.reset_runtime_state_for_tests()
+        fake_info = MagicMock(LOG_CHANNEL=-100999, URL="https://go.onlinemp4.com/")
+        fake_lazybot = MagicMock(LazyPrincessBot=MagicMock())
+        fake_fprops = MagicMock(
+            get_file_ids=AsyncMock(
+                return_value=SimpleNamespace(
+                    unique_id="abc123xyz",
+                    mime_type="video/x-matroska",
+                    file_name="Door.Lock.2018.1080p.mkv",
+                    file_size=2_147_483_648,
+                )
+            )
+        )
+        fake_exc = MagicMock(InvalidHash=Exception)
+
+        with patch.object(runtime_config, "get_runtime_db", return_value=None), \
+                patch.dict(sys.modules, {
+                    "info": fake_info,
+                    "lazybot": fake_lazybot,
+                    "util.file_properties": fake_fprops,
+                    "server.exceptions": fake_exc,
+                }):
+            run_sync(runtime_config.update_runtime_config({
+                "ads_enabled": True,
+                "ads_admin_only": True,
+                "web_ads_enabled": True,
+                "miniapp_player_enabled": True,
+                "monetag_zone_id": "12508981",
+                "monetag_sdk_fn": "show_12508981",
+                "ad_head_script": "<script>pop()</script>",
+                "ad_top_html": "<div>TOP</div>",
+            }))
+            adp_tok = ad_gate.create_stream_ad_token(42)
+
+            # 1. Mini App mode (?webapp=1 + adp) injects Monetag SDK and keeps web popunder out
+            req_wa = SimpleNamespace(
+                headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
+                rel_url=SimpleNamespace(query={"adp": adp_tok, "webapp": "1"}),
+            )
+            html_wa = run_sync(render_page(42, "abc123", request=req_wa))
+            self.assertIn("data-zone='12508981'", html_wa)
+            self.assertIn('"show_12508981"', html_wa)
+            self.assertNotIn("<script>pop()</script>", html_wa)
+
+            # 2. Browser mode (no webapp) injects Adsterra web tags and omits Monetag Mini App SDK
+            req_br = SimpleNamespace(
+                headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
+                rel_url=SimpleNamespace(query={"adp": adp_tok}),
+            )
+            html_br = run_sync(render_page(42, "abc123", request=req_br))
+            self.assertIn("<script>pop()</script>", html_br)
+            self.assertNotIn("data-zone='12508981'", html_br)
+            self.assertIn("telegram-web-app.js", html_br)
+
+            # 3. Regular user without adp in Admin Test Mode gets zero ads in both modes
+            req_usr = SimpleNamespace(
+                headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
+                rel_url=SimpleNamespace(query={"webapp": "1"}),
+            )
+            html_usr = run_sync(render_page(42, "abc123", request=req_usr))
+            self.assertNotIn("data-zone='12508981'", html_usr)
+            self.assertNotIn("<script>pop()</script>", html_usr)
         runtime_config.reset_runtime_state_for_tests()
 
 

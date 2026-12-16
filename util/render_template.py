@@ -247,4 +247,22 @@ async def render_page(id: int | str, secure_hash: str, request=None) -> str:
     html = html.replace("<tag", f"<{tag}").replace("</tag>", f"</{tag}>")
 
     show_web_ads = await _should_show_web_ads(int(id), request=request)
-    return inject_ad_slots(html, include_ads=show_web_ads)
+    is_webapp = bool(
+        request
+        and (request.rel_url.query.get("webapp") or "").strip().lower() in ("1", "true", "yes")
+    )
+
+    monetag_script = ""
+    monetag_fn = ""
+    if is_webapp and show_web_ads:
+        monetag_script = runtime_config.get_monetag_sdk_script()
+        if monetag_script:
+            monetag_fn = runtime_config.get_monetag_sdk_fn()
+
+    html = html.replace("{{MONETAG_HEAD_SCRIPT}}", monetag_script)
+    html = html.replace("{{MONETAG_SDK_FN_JSON}}", json.dumps(monetag_fn))
+    html = html.replace("{{IS_WEBAPP_JSON}}", json.dumps(is_webapp))
+
+    # Inside Telegram Mini App with Monetag SDK active, keep webview crisp without conflicting web popunders
+    include_web_ads = bool(show_web_ads and not (is_webapp and monetag_script))
+    return inject_ad_slots(html, include_ads=include_web_ads)

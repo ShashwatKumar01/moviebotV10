@@ -13,11 +13,13 @@
     {{AD_HEAD_SCRIPT}}
     <style>
         :root {
-            --bg-base: #0b0f19;
-            --bg-card: #151e30;
-            --bg-soft: #1d2942;
+            --bg-base: #070b14;
+            --bg-card: rgba(17, 24, 39, 0.86);
+            --bg-soft: rgba(26, 36, 56, 0.78);
+            --bg-ad: rgba(13, 19, 32, 0.92);
             --border-subtle: rgba(255, 255, 255, 0.08);
-            --primary-gradient: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+            --border-glow: rgba(79, 124, 255, 0.35);
+            --primary-gradient: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
             --success-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%);
             --text-main: #f8fafc;
             --text-muted: #94a3b8;
@@ -32,129 +34,195 @@
             display: flex;
             flex-direction: column;
             overflow-x: hidden;
+            -webkit-font-smoothing: antialiased;
         }
         .ambient-glow {
-            position: fixed; top: 40px; left: 50%; transform: translateX(-50%);
-            width: 80vw; height: 280px;
-            background: radial-gradient(circle, rgba(59, 130, 246, 0.16) 0%, rgba(139, 92, 246, 0.07) 55%, transparent 75%);
-            filter: blur(70px); z-index: 0; pointer-events: none;
+            position: fixed; top: -40px; left: 50%; transform: translateX(-50%);
+            width: 85vw; max-width: 960px; height: 340px;
+            background: radial-gradient(circle, rgba(59, 130, 246, 0.18) 0%, rgba(99, 102, 241, 0.09) 45%, transparent 74%);
+            filter: blur(75px); z-index: 0; pointer-events: none;
         }
         .navbar {
             position: sticky; top: 0; z-index: 50;
-            background: rgba(11, 15, 25, 0.88);
-            backdrop-filter: blur(14px);
+            background: rgba(7, 11, 20, 0.88);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
             border-bottom: 1px solid var(--border-subtle);
             padding: 0.8rem 1.25rem;
             display: flex; align-items: center; justify-content: space-between;
         }
         .brand {
-            display: flex; align-items: center; gap: 0.6rem;
-            text-decoration: none; color: #fff; font-weight: 800; font-size: 1.15rem;
+            display: flex; align-items: center; gap: 0.65rem;
+            text-decoration: none; color: #fff; font-weight: 800; font-size: 1.12rem; letter-spacing: -0.02em;
         }
         .brand-icon {
-            width: 34px; height: 34px; border-radius: 9px;
+            width: 34px; height: 34px; border-radius: 10px;
             background: var(--primary-gradient);
             display: flex; align-items: center; justify-content: center; color: #fff;
+            box-shadow: 0 4px 16px rgba(59, 130, 246, 0.45);
         }
         .status-chip {
-            font-size: 0.72rem; font-weight: 700; padding: 0.28rem 0.65rem;
-            border-radius: 999px; background: rgba(59, 130, 246, 0.16);
-            color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35);
+            font-size: 0.72rem; font-weight: 700; padding: 0.3rem 0.72rem;
+            border-radius: 999px;
+            background: rgba(16, 185, 129, 0.12);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.32);
+            display: inline-flex; align-items: center; gap: 0.35rem;
         }
-        .main-container {
+        .page-shell {
             position: relative; z-index: 1;
-            width: 100%; max-width: 640px;
-            margin: 0 auto; padding: 1.25rem 1rem 2rem; flex: 1;
+            width: 100%; max-width: 980px;
+            margin: 0 auto; padding: 1.15rem 1rem 2rem; flex: 1;
+            display: flex; align-items: flex-start; justify-content: center; gap: 1.25rem;
+        }
+        .main-col {
+            width: 100%; max-width: 600px; min-width: 0;
+        }
+        .rail-col {
+            width: 184px; flex-shrink: 0;
+            position: sticky; top: 76px;
+            display: none;
+        }
+        /* Sponsored Dark Glass Wrappers */
+        .ad-frame {
+            background: var(--bg-ad);
+            border: 1px solid var(--border-subtle);
+            border-radius: 16px;
+            padding: 0.55rem 0.65rem 0.7rem;
+            margin-bottom: 1rem;
+            width: 100%;
+            overflow: hidden;
+        }
+        .ad-frame.inner {
+            margin: 1.15rem 0 0;
+            background: rgba(10, 15, 26, 0.75);
+            border-radius: 14px;
+        }
+        .ad-frame.is-empty {
+            display: none;
+        }
+        .ad-label {
+            display: block;
+            font-size: 0.62rem;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            margin-bottom: 0.45rem;
+            text-align: left;
         }
         .ad-slot {
-            display: flex; align-items: center;
-            width: 100%; max-width: 100%; margin: 0.85rem auto;
-            overflow-x: auto; overflow-y: hidden;
-            -webkit-overflow-scrolling: touch;
+            display: flex; align-items: center; justify-content: center;
+            width: 100%; max-width: 100%;
+            overflow: hidden;
             border-radius: 10px;
         }
-        .ad-slot > * { margin: 0 auto; }
-        .ad-slot:empty { display: none; margin: 0; }
+        .ad-slot > * { margin: 0 auto; max-width: 100%; }
+        .ad-slot:empty { display: none; }
+
+        /* Hero Glass Card */
         .gate-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border-subtle);
-            border-radius: 20px;
-            padding: 1.6rem 1.35rem;
-            text-align: center;
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+            background: linear-gradient(180deg, rgba(22, 31, 48, 0.92) 0%, rgba(13, 19, 32, 0.95) 100%);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            border-radius: 22px;
+            padding: 1.45rem 1.25rem;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        }
+        .file-head {
+            display: flex; align-items: flex-start; gap: 0.95rem; text-align: left; margin-bottom: 1rem;
         }
         .file-badge-icon {
-            width: 58px; height: 58px; border-radius: 16px; margin: 0 auto 1rem;
-            background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.3);
+            width: 52px; height: 52px; border-radius: 14px; flex-shrink: 0;
+            background: rgba(59, 130, 246, 0.14);
+            border: 1px solid rgba(59, 130, 246, 0.32);
             display: flex; align-items: center; justify-content: center;
-            font-size: 1.5rem; color: #60a5fa;
+            font-size: 1.35rem; color: #60a5fa;
+            box-shadow: 0 8px 22px rgba(59, 130, 246, 0.18);
         }
+        .file-meta-col { flex: 1; min-width: 0; }
         .file-title {
-            font-size: 1.08rem; font-weight: 700; word-break: break-word;
-            margin-bottom: 0.65rem; color: #f8fafc;
+            font-size: 1.06rem; font-weight: 700; line-height: 1.4;
+            word-break: break-word; color: #f8fafc;
         }
         .meta-row {
-            display: flex; justify-content: center; flex-wrap: wrap; gap: 0.5rem;
-            margin-bottom: 1.25rem;
+            display: flex; flex-wrap: wrap; gap: 0.42rem; margin: 0 0 1.2rem;
         }
         .pill {
-            font-size: 0.78rem; font-weight: 600; color: var(--text-muted);
+            font-size: 0.74rem; font-weight: 600; color: #cbd5e1;
             background: var(--bg-soft); border: 1px solid var(--border-subtle);
-            padding: 0.28rem 0.7rem; border-radius: 999px;
-            display: inline-flex; align-items: center; gap: 0.4rem;
+            padding: 0.28rem 0.65rem; border-radius: 8px;
+            display: inline-flex; align-items: center; gap: 0.36rem;
         }
+        .pill i { color: #60a5fa; font-size: 0.72rem; }
+        .pill.tg i { color: #38bdf8; }
         .pill.test {
             color: #fbbf24; border-color: rgba(245, 158, 11, 0.35);
             background: rgba(245, 158, 11, 0.12);
         }
+        .pill.test i { color: #fbbf24; }
         .action-btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem;
-            width: 100%; padding: 0.95rem 1.25rem; border-radius: 14px;
-            border: none; cursor: pointer; text-decoration: none;
-            font-weight: 800; font-size: 1rem; color: #fff;
-            transition: transform 0.15s ease, box-shadow 0.15s ease;
+            width: 100%; padding: 0.96rem 1.25rem; border-radius: 14px;
+            border: 1px solid rgba(255, 255, 255, 0.12); cursor: pointer; text-decoration: none;
+            font-weight: 800; font-size: 0.98rem; color: #fff;
+            transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
         }
-        .action-btn:active { transform: scale(0.98); }
+        .action-btn:hover { filter: brightness(1.06); }
+        .action-btn:active { transform: scale(0.985); }
         .btn-generate {
             background: var(--primary-gradient);
-            box-shadow: 0 8px 24px rgba(59, 130, 246, 0.35);
+            box-shadow: 0 10px 28px rgba(59, 130, 246, 0.38);
         }
         .btn-unlock {
             background: var(--success-gradient);
-            box-shadow: 0 8px 26px rgba(16, 185, 129, 0.38);
-            animation: pulseGlow 1.8s infinite;
+            box-shadow: 0 10px 30px rgba(16, 185, 129, 0.4);
+            animation: pulseGlow 1.9s infinite;
         }
         @keyframes pulseGlow {
             0%, 100% { box-shadow: 0 8px 24px rgba(16, 185, 129, 0.35); }
-            50% { box-shadow: 0 8px 32px rgba(16, 185, 129, 0.65); }
+            50% { box-shadow: 0 10px 34px rgba(16, 185, 129, 0.65); }
         }
-        .timer-box {
-            display: none; background: var(--bg-soft);
-            border: 1px solid var(--border-subtle); border-radius: 14px;
-            padding: 1rem; margin-top: 0.5rem;
+        .progress-preview {
+            margin-top: 0.8rem; text-align: center;
         }
-        .timer-text { font-size: 0.95rem; font-weight: 700; margin-bottom: 0.65rem; color: #e2e8f0; }
         .progress-track {
-            width: 100%; height: 10px; border-radius: 999px;
+            width: 100%; height: 6px; border-radius: 999px;
             background: rgba(255, 255, 255, 0.08); overflow: hidden;
         }
         .progress-fill {
-            height: 100%; width: 0%; border-radius: 999px;
-            background: var(--primary-gradient); transition: width 0.25s linear;
+            height: 100%; width: 12%; border-radius: 999px;
+            background: linear-gradient(90deg, #10b981 0%, #34d399 100%);
+            transition: width 0.25s linear;
         }
-        .helper-note {
-            margin-top: 1.15rem; padding: 0.85rem 1rem; border-radius: 12px;
-            background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-subtle);
-            font-size: 0.82rem; color: var(--text-muted); text-align: left;
-            display: flex; gap: 0.65rem; align-items: flex-start;
+        .timer-caption {
+            margin-top: 0.48rem; font-size: 0.78rem; font-weight: 600; color: var(--text-muted);
+            display: flex; align-items: center; justify-content: center; gap: 0.4rem;
         }
-        .error-text { color: #f87171; font-size: 0.88rem; margin-top: 0.75rem; display: none; }
+        .timer-caption span.sec { color: #34d399; font-weight: 800; }
+        .error-text {
+            color: #fca5a5; background: rgba(239, 68, 68, 0.12);
+            border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 10px;
+            padding: 0.65rem 0.85rem; font-size: 0.84rem; margin-top: 0.85rem; display: none;
+        }
+        .trust-note {
+            text-align: center; margin-top: 1.05rem;
+            font-size: 0.76rem; color: var(--text-dim);
+        }
         .footer {
             position: relative; z-index: 1;
-            border-top: 1px solid var(--border-subtle); padding: 1.1rem;
-            text-align: center; color: var(--text-dim); font-size: 0.78rem;
+            border-top: 1px solid var(--border-subtle); padding: 1rem 1rem 1.3rem;
+            text-align: center; color: var(--text-dim); font-size: 0.76rem;
         }
-        .footer a { color: var(--text-muted); text-decoration: none; margin: 0 0.5rem; }
+        .footer-links { margin-bottom: 0.4rem; display: flex; justify-content: center; gap: 1.15rem; flex-wrap: wrap; }
+        .footer a { color: var(--text-muted); text-decoration: none; font-weight: 600; }
+        .footer a:hover { color: #fff; }
+        @media (min-width: 1020px) {
+            .page-shell { padding: 1.75rem 1.5rem 2.5rem; }
+            .gate-card { padding: 1.75rem 1.65rem; }
+            .rail-col.has-rail-ad { display: block; }
+        }
     </style>
 </head>
 <body>
@@ -165,62 +233,95 @@
             <div class="brand-icon"><i class="fa-solid fa-play"></i></div>
             <span>OnlineMP4</span>
         </a>
-        <span class="status-chip"><i class="fa-solid fa-bolt"></i> Fast File Link</span>
+        <span class="status-chip"><i class="fa-solid fa-shield-check"></i> Fast Direct Link</span>
     </header>
 
-    <main class="main-container">
-        <div class="ad-slot">{{AD_TOP_HTML}}</div>
-
-        <section class="gate-card">
-            <div class="file-badge-icon">
-                <i class="fa-solid fa-file-video"></i>
-            </div>
-            <h1 class="file-title">{{FILE_NAME}}</h1>
-
-            <div class="meta-row">
-                <span class="pill"><i class="fa-solid fa-hard-drive"></i> {{FILE_SIZE}}</span>
-                <span class="pill"><i class="fa-solid fa-shield-halved"></i> Telegram Direct Delivery</span>
-                {{TEST_BADGE}}
+    <div class="page-shell">
+        <main class="main-col">
+            <div class="ad-frame" id="topAdFrame">
+                <span class="ad-label">Sponsored</span>
+                <div class="ad-slot" id="topAdSlot">{{AD_TOP_HTML}}</div>
             </div>
 
-            <div id="stepStartBox">
-                <button type="button" id="generateBtn" class="action-btn btn-generate" onclick="startVerification()">
-                    <i class="fa-solid fa-bolt"></i>
-                    <span>Tap to Generate File Link</span>
-                </button>
-            </div>
-
-            <div id="timerBox" class="timer-box">
-                <div class="timer-text" id="timerLabel">Preparing your link... <span id="secLeft">{{TIMER_SECONDS}}</span>s</div>
-                <div class="progress-track">
-                    <div class="progress-fill" id="progressFill"></div>
+            <section class="gate-card">
+                <div class="file-head">
+                    <div class="file-badge-icon">
+                        <i class="fa-solid fa-film"></i>
+                    </div>
+                    <div class="file-meta-col">
+                        <h1 class="file-title" id="gateFileTitle">{{FILE_NAME}}</h1>
+                    </div>
                 </div>
-            </div>
 
-            <div id="unlockBox" style="display: none;">
-                <a id="botUnlockBtn" href="#" class="action-btn btn-unlock">
-                    <i class="fa-brands fa-telegram"></i>
-                    <span>Open in Bot &amp; Get File</span>
-                </a>
-            </div>
-
-            <div id="gateError" class="error-text"></div>
-
-            <div class="ad-slot">{{AD_MID_HTML}}</div>
-
-            <div class="helper-note">
-                <i class="fa-solid fa-circle-info" style="color:#60a5fa; margin-top: 2px;"></i>
-                <div>
-                    Tap the button above once, wait a few seconds while your secure Telegram link prepares, then tap <strong>Open in Bot &amp; Get File</strong>.
+                <div class="meta-row" id="gateMetaRow">
+                    <span class="pill"><i class="fa-solid fa-hard-drive"></i> {{FILE_SIZE}}</span>
+                    <span class="pill tg"><i class="fa-brands fa-telegram"></i> Telegram Direct</span>
+                    {{TEST_BADGE}}
                 </div>
-            </div>
-        </section>
 
-        <div class="ad-slot">{{AD_BOTTOM_HTML}}</div>
-    </main>
+                <div id="stepStartBox">
+                    <button type="button" id="generateBtn" class="action-btn btn-generate" onclick="startVerification()">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>Tap to Generate File Link</span>
+                    </button>
+                    <div class="progress-preview">
+                        <div class="progress-track">
+                            <div class="progress-fill" style="width: 0%;"></div>
+                        </div>
+                        <div class="timer-caption">
+                            <i class="fa-regular fa-clock"></i> Unlocking in <span class="sec">{{TIMER_SECONDS}}s</span> after tap
+                        </div>
+                    </div>
+                </div>
+
+                <div id="timerBox" style="display: none;">
+                    <button type="button" class="action-btn btn-generate" disabled style="opacity: 0.78; cursor: wait;">
+                        <i class="fa-solid fa-spinner fa-spin"></i>
+                        <span id="timerLabel">Preparing Secure Link...</span>
+                    </button>
+                    <div class="progress-preview">
+                        <div class="progress-track">
+                            <div class="progress-fill" id="progressFill" style="width: 6%;"></div>
+                        </div>
+                        <div class="timer-caption">
+                            Unlocking in <span class="sec" id="secLeft">{{TIMER_SECONDS}}s</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="unlockBox" style="display: none;">
+                    <a id="botUnlockBtn" href="#" class="action-btn btn-unlock">
+                        <i class="fa-brands fa-telegram"></i>
+                        <span>Open in Bot &amp; Get File</span>
+                    </a>
+                </div>
+
+                <div id="gateError" class="error-text"></div>
+
+                <div class="ad-frame inner" id="midAdFrame">
+                    <span class="ad-label">Sponsored</span>
+                    <div class="ad-slot" id="midAdSlot">{{AD_MID_HTML}}</div>
+                </div>
+            </section>
+
+            <div class="ad-frame" id="mobileBottomAdFrame" style="margin-top: 1rem;">
+                <span class="ad-label">Sponsored</span>
+                <div class="ad-slot" id="mobileBottomAdSlot">{{AD_BOTTOM_HTML}}</div>
+            </div>
+
+            <p class="trust-note">Secure link delivery via Telegram • Temporary links expire automatically.</p>
+        </main>
+
+        <aside class="rail-col" id="desktopRailCol">
+            <div class="ad-frame" id="railAdFrame" style="margin-bottom: 0;">
+                <span class="ad-label">Sponsored</span>
+                <div class="ad-slot" id="railAdSlot"></div>
+            </div>
+        </aside>
+    </div>
 
     <footer class="footer">
-        <div style="margin-bottom: 0.35rem;">
+        <div class="footer-links">
             <a href="/">Home</a>
             <a href="/privacy">Privacy</a>
             <a href="/terms">Terms</a>
@@ -236,11 +337,99 @@
         const INSTANT_BOT_URL = {{INSTANT_BOT_JSON}};
         let started = false;
 
-        (function init() {
+        (function initGateUi() {
+            enrichFilePills();
+            routeResponsiveAdSlots();
+            fitWideAdSlots();
+            window.addEventListener('resize', () => {
+                routeResponsiveAdSlots();
+                fitWideAdSlots();
+            });
+            setTimeout(fitWideAdSlots, 600);
+            setTimeout(fitWideAdSlots, 1800);
             if (INSTANT_BOT_URL) {
                 showUnlockedLink(INSTANT_BOT_URL);
             }
         })();
+
+        function enrichFilePills() {
+            const title = (document.getElementById('gateFileTitle')?.textContent || '');
+            const row = document.getElementById('gateMetaRow');
+            if (!row || !title) return;
+            const qMatch = title.match(/\b(2160p|4k|1080p|720p|480p|360p)\b/i);
+            const extMatch = title.match(/\.(mkv|mp4|avi|webm)\b|\b(mkv|mp4)\b/i);
+            const extras = [];
+            if (qMatch) extras.push(`<span class="pill"><i class="fa-solid fa-sliders"></i> ${qMatch[1].toUpperCase()}</span>`);
+            if (extMatch) extras.push(`<span class="pill"><i class="fa-solid fa-file-video"></i> ${(extMatch[1] || extMatch[2]).toUpperCase()}</span>`);
+            if (extras.length) {
+                row.insertAdjacentHTML('afterbegin', extras.join(''));
+            }
+        }
+
+        function isSkyscraperSlot(htmlStr) {
+            return /height['"\s:]+600\b/i.test(htmlStr) && /width['"\s:]+160\b/i.test(htmlStr);
+        }
+
+        function routeResponsiveAdSlots() {
+            const topFrame = document.getElementById('topAdFrame');
+            const topSlot = document.getElementById('topAdSlot');
+            if (topFrame && topSlot && !topSlot.innerHTML.trim()) {
+                topFrame.classList.add('is-empty');
+            }
+
+            const midFrame = document.getElementById('midAdFrame');
+            const midSlot = document.getElementById('midAdSlot');
+            if (midFrame && midSlot && !midSlot.innerHTML.trim()) {
+                midFrame.classList.add('is-empty');
+            }
+
+            const mobFrame = document.getElementById('mobileBottomAdFrame');
+            const mobSlot = document.getElementById('mobileBottomAdSlot');
+            const railCol = document.getElementById('desktopRailCol');
+            const railSlot = document.getElementById('railAdSlot');
+            if (!mobFrame || !mobSlot) return;
+
+            const rawHtml = mobSlot.innerHTML.trim() || (railSlot ? railSlot.innerHTML.trim() : '');
+            if (!rawHtml) {
+                mobFrame.classList.add('is-empty');
+                if (railCol) railCol.classList.remove('has-rail-ad');
+                return;
+            }
+
+            if (isSkyscraperSlot(rawHtml)) {
+                // Keep 160x600 skyscrapers strictly in the desktop side rail so mobile stays clean
+                if (window.innerWidth >= 1020) {
+                    mobFrame.classList.add('is-empty');
+                    if (railCol) railCol.classList.add('has-rail-ad');
+                    if (railSlot && !railSlot.childElementCount && mobSlot.childElementCount) {
+                        while (mobSlot.firstChild) railSlot.appendChild(mobSlot.firstChild);
+                    }
+                } else {
+                    mobFrame.classList.add('is-empty');
+                    if (railCol) railCol.classList.remove('has-rail-ad');
+                }
+            }
+        }
+
+        function fitWideAdSlots() {
+            document.querySelectorAll('.ad-slot').forEach((slot) => {
+                const avail = slot.clientWidth;
+                if (!avail || avail <= 0) return;
+                const frame = slot.querySelector('iframe');
+                if (!frame) return;
+                const fw = Number(frame.getAttribute('width')) || frame.offsetWidth || 0;
+                const fh = Number(frame.getAttribute('height')) || frame.offsetHeight || 90;
+                if (fw > avail && fw > 0) {
+                    const ratio = Math.max(0.35, avail / fw);
+                    frame.style.transformOrigin = 'top center';
+                    frame.style.transform = `scale(${ratio.toFixed(3)})`;
+                    slot.style.height = `${Math.ceil(fh * ratio)}px`;
+                } else {
+                    frame.style.transform = '';
+                    slot.style.height = '';
+                }
+            });
+        }
 
         function showUnlockedLink(botUrl) {
             document.getElementById('stepStartBox').style.display = 'none';
@@ -273,7 +462,7 @@
                 const pct = Math.min(100, (elapsedMs / totalMs) * 100);
                 fillEl.style.width = pct.toFixed(1) + '%';
                 const left = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
-                secEl.textContent = String(left);
+                secEl.textContent = `${left}s`;
 
                 if (elapsedMs >= totalMs) {
                     clearInterval(timer);
