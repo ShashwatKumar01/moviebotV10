@@ -395,6 +395,9 @@ class TestAutoFilterCore(unittest.TestCase):
 
         run_sync(render_selected_title(client, query, "qk_inplace", 0, cfg, db))
         query.message.edit_text.assert_awaited_once()
+        sent_kb = query.message.edit_text.call_args.kwargs["reply_markup"]
+        urls = [b.url for row in sent_kb.inline_keyboard for b in row if b.url]
+        self.assertIn("https://t.me/iMoviesMagic_Bot?start=file_id1", urls)
         client.send_photo.assert_not_awaited()
         query.message.delete.assert_not_awaited()
         AUTOFILTER_RESULTS.pop("qk_inplace", None)

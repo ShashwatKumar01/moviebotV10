@@ -67,12 +67,6 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
                             photo = meta.poster_url or config.default_thumbnail_path
 
                             if files:
-                                from util import ad_gate
-                                url_builder = await ad_gate.get_file_url_builder_for_user(
-                                    config.file_bot_username,
-                                    user.id if user else None,
-                                    admin_ids=config.admin_ids,
-                                )
                                 caption = format_autofilter_caption(meta, file_count=len(files), is_admin=is_admin)
                                 kb = build_autofilter_keyboard(
                                     files=files,
@@ -81,7 +75,6 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
                                     page_size=8,
                                     trailer_url=meta.trailer_url,
                                     is_admin=is_admin,
-                                    file_url_builder=url_builder,
                                 )
                             else:
                                 caption = format_autofilter_caption(meta, file_count=0, is_admin=is_admin)

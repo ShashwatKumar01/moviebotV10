@@ -43,7 +43,6 @@ from .force_sub import (
     send_force_sub_prompt,
     send_force_sub_prompt_callback,
 )
-from util import ad_gate
 from util.search_ui import (
     SearchLoader,
     format_primary_not_found_text,
@@ -426,11 +425,6 @@ async def render_selected_title(
         full_caption = caption + fsub_notice
         photo_caption = full_caption if len(full_caption) <= 1020 else (full_caption[:1017] + "...")
     else:
-        url_builder = await ad_gate.get_file_url_builder_for_user(
-            file_bot,
-            user.id if user else None,
-            admin_ids=config.admin_ids,
-        )
         photo_caption, keyboard = _build_step2_caption_and_keyboard(
             client=client,
             config=config,
@@ -439,7 +433,6 @@ async def render_selected_title(
             page=1,
             is_admin=is_admin,
             share_url=share_url,
-            file_url_builder=url_builder,
         )
 
     poster_http_url = meta.poster_url.strip() if (meta and meta.poster_url and meta.poster_url.startswith(("http://", "https://"))) else ""
@@ -804,12 +797,6 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
 
         user = query.from_user
         is_admin = bool(user and user.id in config.admin_ids)
-        file_bot = (config.file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
-        url_builder = await ad_gate.get_file_url_builder_for_user(
-            file_bot,
-            user.id if user else None,
-            admin_ids=config.admin_ids,
-        )
         photo_caption, keyboard = _build_step2_caption_and_keyboard(
             client=client,
             config=config,
@@ -817,7 +804,6 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             query_key=query_key,
             page=page,
             is_admin=is_admin,
-            file_url_builder=url_builder,
         )
         await _edit_step2_message(query, photo_caption, keyboard, data=data)
         try:
@@ -893,12 +879,6 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
 
         user = query.from_user
         is_admin = bool(user and user.id in config.admin_ids)
-        file_bot = (config.file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
-        url_builder = await ad_gate.get_file_url_builder_for_user(
-            file_bot,
-            user.id if user else None,
-            admin_ids=config.admin_ids,
-        )
         photo_caption, keyboard = _build_step2_caption_and_keyboard(
             client=client,
             config=config,
@@ -906,7 +886,6 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             query_key=query_key,
             page=1,
             is_admin=is_admin,
-            file_url_builder=url_builder,
         )
         await _edit_step2_message(query, photo_caption, keyboard, data=data)
         try:
@@ -934,12 +913,6 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
 
         user = query.from_user
         is_admin = bool(user and user.id in config.admin_ids)
-        file_bot = (config.file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@") or "iMoviesMagic_Bot"
-        url_builder = await ad_gate.get_file_url_builder_for_user(
-            file_bot,
-            user.id if user else None,
-            admin_ids=config.admin_ids,
-        )
         photo_caption, keyboard = _build_step2_caption_and_keyboard(
             client=client,
             config=config,
@@ -947,7 +920,6 @@ def register_autofilter(app: Client, config: Config, db: Database) -> None:
             query_key=query_key,
             page=1,
             is_admin=is_admin,
-            file_url_builder=url_builder,
         )
         await _edit_step2_message(query, photo_caption, keyboard, data=data)
         try:
