@@ -245,37 +245,153 @@ def build_transcode_cmd(
     source_url: str,
     start_sec: float = 0.0,
     audio_index: int = 0,
+    video_codec_mode: str = "copy",
+    max_height: int = 0,
+    source_video_codec: str = "",
 ) -> list[str]:
-    """Build FFmpeg CLI arguments copying video untouched and transcoding chosen audio track to AAC fMP4."""
+    """Build FFmpeg CLI arguments for fMP4 remux (zero-CPU video copy) or safe H.264 fallback."""
     safe_a = max(0, int(audio_index or 0))
+    v_mode = (video_codec_mode or "copy").strip().lower()
     cmd = [ffmpeg_exe, "-hide_banner", "-loglevel", "error"]
     if start_sec and start_sec > 0.5:
-        cmd.extend(["-noaccurate_seek", "-ss", f"{start_sec:.3f}"])
+        if v_mode == "h264":
+            cmd.extend(["-ss", f"{start_sec:.3f}"])
+        else:
+            cmd.extend(["-noaccurate_seek", "-ss", f"{start_sec:.3f}"])
+
+    cmd.extend(["-i", source_url, "-map", "0:v:0?", "-map", f"0:a:{safe_a}"])
+
+    if v_mode == "h264":
+        safe_h = max(240, min(720, int(max_height or 480)))
+        maxrate = "500k" if safe_h <= 360 else ("850k" if safe_h <= 480 else "1400k")
+        cmd.extend([
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-tune", "zerolatency",
+            "-crf", "28",
+            "-pix_fmt", "yuv420p",
+            "-threads", "1",
+            "-vf", f"scale=-2:{safe_h}:flags=fast_bilinear",
+            "-maxrate", maxrate,
+            "-bufsize", "1600k",
+        ])
+    else:
+        cmd.extend(["-c:v", "copy"])
+        if (source_video_codec or "").strip().lower() in ("hevc", "h265"):
+            cmd.extend(["-tag:v", "hvc1"])
+        cmd.extend(["-copyts", "-start_at_zero"])
+
     cmd.extend([
+        "-c:a", "aac",
+        "-ac", "2",
+        "-b:a", "192k",
+        "-avoid_negative_ts", "make_zero",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+        "-flush_packets", "1",
+        "-f", "mp4",
+        "pipe:1",
+    ])
+    return cmd
+
+
+def build_hls_playlist(
+    duration: float,
+    seg_base_url: str,
+    *,
+    segment_seconds: int = 10,
+    audio_index: int = 0,
+    video_codec_mode: str = "copy",
+    height: int = 0,
+) -> str:
+    """Build a lightweight VOD HLS (.m3u8) playlist for iOS Safari native playback & seeking."""
+    total = max(10.0, float(duration or 7200.0))
+    step = max(4, int(segment_seconds or 10))
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        f"#EXT-X-TARGETDURATION:{step + 1}",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+    ]
+    qs_parts = [f"a={max(0, int(audio_index or 0))}"]
+    if (video_codec_mode or "").lower() == "h264":
+        qs_parts.append("v=h264")
+        if height:
+            qs_parts.append(f"h={max(240, min(720, int(height)))}")
+    qs = "&".join(qs_parts)
+
+    offset = 0.0
+    idx = 0
+    while offset < total and idx < 2000:
+        seg_len = min(float(step), total - offset)
+        if seg_len < 0.25:
+            break
+        lines.append(f"#EXTINF:{seg_len:.3f},")
+        lines.append(f"{seg_base_url}/{idx}.ts?{qs}")
+        offset += step
+        idx += 1
+    lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
+def build_hls_segment_cmd(
+    ffmpeg_exe: str,
+    source_url: str,
+    start_sec: float,
+    seg_duration: float = 10.0,
+    *,
+    audio_index: int = 0,
+    source_video_codec: str = "",
+    video_codec_mode: str = "copy",
+    max_height: int = 480,
+) -> list[str]:
+    """Build FFmpeg CLI arguments to remux/transcode one on-demand MPEG-TS HLS segment."""
+    safe_start = max(0.0, float(start_sec or 0.0))
+    safe_dur = max(1.0, min(30.0, float(seg_duration or 10.0)))
+    safe_a = max(0, int(audio_index or 0))
+    v_mode = (video_codec_mode or "copy").strip().lower()
+    src_vc = (source_video_codec or "").strip().lower()
+
+    cmd = [
+        ffmpeg_exe,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{safe_start:.3f}",
         "-i",
         source_url,
+        "-t",
+        f"{safe_dur:.3f}",
         "-map",
         "0:v:0?",
         "-map",
         f"0:a:{safe_a}",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-ac",
-        "2",
-        "-b:a",
-        "192k",
-        "-copyts",
-        "-start_at_zero",
-        "-avoid_negative_ts",
-        "make_zero",
-        "-movflags",
-        "frag_keyframe+empty_moov+default_base_moof",
-        "-flush_packets",
-        "1",
-        "-f",
-        "mp4",
+    ]
+    if v_mode == "h264":
+        safe_h = max(240, min(720, int(max_height or 480)))
+        cmd.extend([
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-tune", "zerolatency",
+            "-crf", "28",
+            "-pix_fmt", "yuv420p",
+            "-threads", "1",
+            "-vf", f"scale=-2:{safe_h}:flags=fast_bilinear",
+        ])
+    else:
+        cmd.extend(["-c:v", "copy"])
+        if src_vc in ("h264", "avc1"):
+            cmd.extend(["-bsf:v", "h264_mp4toannexb"])
+        elif src_vc in ("hevc", "h265"):
+            cmd.extend(["-bsf:v", "hevc_mp4toannexb"])
+
+    cmd.extend([
+        "-c:a", "aac",
+        "-ac", "2",
+        "-b:a", "160k",
+        "-output_ts_offset", f"{safe_start:.3f}",
+        "-f", "mpegts",
         "pipe:1",
     ])
     return cmd

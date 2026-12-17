@@ -158,40 +158,75 @@
             width: 100%; height: 100%; max-height: 100vw; border-radius: 0;
         }
 
-        /* Inside-Player Top HUD Overlay (visible inside normal, fullscreen & rotated player) */
+        /* Inside-Player Top HUD Overlay (compact left Options trigger + right Rotate/Full/Fullscreen, zero horizontal scroll) */
         .player-inner-hud {
             position: absolute; top: 0; left: 0; right: 0; z-index: 28;
-            display: flex; align-items: center; gap: 0.36rem;
+            display: flex; align-items: center; justify-content: space-between; gap: 0.35rem;
             padding: 0.55rem 0.65rem 1.45rem;
             background: linear-gradient(180deg, rgba(5, 8, 16, 0.88) 0%, rgba(5, 8, 16, 0.48) 58%, transparent 100%);
-            overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
             transition: opacity 0.25s ease, transform 0.25s ease;
         }
-        .player-inner-hud::-webkit-scrollbar { display: none; }
         .player-wrapper.hud-hidden .player-inner-hud {
             opacity: 0; pointer-events: none; transform: translateY(-6px);
         }
-        .hud-right-group {
-            display: inline-flex; align-items: center; gap: 0.36rem;
-            margin-left: auto; flex-shrink: 0;
-        }
-        .tool-pill {
+        .hud-left-group, .hud-right-group {
             display: inline-flex; align-items: center; gap: 0.32rem; flex-shrink: 0;
+        }
+        .hud-settings-panel {
+            position: absolute; top: 2.45rem; left: 0.55rem; z-index: 36;
+            width: min(290px, calc(100% - 1.1rem));
+            max-height: calc(100% - 3.6rem); overflow-y: auto;
+            background: rgba(9, 13, 24, 0.95);
+            border: 1px solid rgba(96, 165, 250, 0.35);
+            backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+            border-radius: 12px; padding: 0.55rem 0.68rem;
+            box-shadow: 0 18px 42px rgba(0, 0, 0, 0.78);
+            display: none; flex-direction: column; gap: 0.42rem;
+        }
+        .hud-settings-panel.open { display: flex; }
+        .hud-panel-head {
+            display: flex; align-items: center; justify-content: space-between;
+            font-size: 0.75rem; font-weight: 800; letter-spacing: 0.03em; color: #e2e8f0;
+            padding-bottom: 0.38rem; border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+        }
+        .hud-panel-close {
+            background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
+            color: #e2e8f0; border-radius: 7px; padding: 0.18rem 0.48rem;
+            font-size: 0.7rem; font-weight: 700; cursor: pointer;
+        }
+        .hud-setting-row {
+            display: flex; flex-direction: column; gap: 0.24rem;
+        }
+        .hud-setting-label {
+            display: flex; align-items: center; gap: 0.36rem;
+            font-size: 0.69rem; font-weight: 700; color: #94a3b8;
+        }
+        .hud-setting-label i { color: #60a5fa; width: 0.85rem; text-align: center; }
+        .hud-setting-controls {
+            display: flex; align-items: center; gap: 0.38rem;
+        }
+        .hud-panel-select {
+            flex: 1; min-width: 0; width: 100%;
+            background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(255, 255, 255, 0.16);
+            color: #f8fafc; border-radius: 9px; padding: 0.42rem 0.52rem;
+            font-family: inherit; font-size: 0.75rem; font-weight: 600; outline: none;
+        }
+        .hud-panel-select option { background: #0f172a; color: #f8fafc; }
+        .tool-pill {
+            display: inline-flex; align-items: center; gap: 0.28rem; flex-shrink: 0;
             background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(255, 255, 255, 0.16);
             backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-            border-radius: 9px; padding: 0.32rem 0.56rem;
-            color: var(--text-main); font-size: 0.73rem; font-weight: 600;
+            border-radius: 9px; padding: 0.3rem 0.5rem;
+            color: var(--text-main); font-size: 0.72rem; font-weight: 600;
             cursor: pointer; transition: all 0.18s ease; white-space: nowrap;
         }
         .tool-pill:hover { background: rgba(30, 41, 59, 0.92); border-color: var(--border-highlight); }
         .tool-pill i { color: #60a5fa; font-size: 0.72rem; }
-        .tool-select {
-            background: transparent; border: none; color: #f8fafc;
-            font-family: inherit; font-size: 0.73rem; font-weight: 700;
-            outline: none; cursor: pointer; max-width: 118px;
-        }
-        .tool-select option { background: #0f172a; color: #f8fafc; }
         .tool-pill.active-pill { border-color: rgba(59, 130, 246, 0.75); background: rgba(59, 130, 246, 0.28); }
+        @media (max-width: 420px) {
+            .player-inner-hud { padding: 0.45rem 0.5rem 1.25rem; }
+            .tool-pill { padding: 0.28rem 0.42rem; font-size: 0.69rem; }
+        }
 
         /* AAC Compat Seek Controls */
         .plyr--compat-active .plyr__controls .plyr__controls__item:first-child { margin-right: 0 !important; }
@@ -443,32 +478,12 @@
             <div id="playerStage" class="player-stage">
                 <div class="player-wrapper" id="playerWrapperBox">
                     <div class="player-inner-hud" id="playerMediaToolbar" onclick="event.stopPropagation()" ontouchstart="event.stopPropagation()">
-                        <label class="tool-pill" title="Audio Track">
-                            <i class="fa-solid fa-headphones"></i>
-                            <select id="audioTrackSelect" class="tool-select" aria-label="Audio Track" onchange="onAudioTrackChange(this.value)">
-                                <option value="0">Audio: Default</option>
-                            </select>
-                        </label>
-
-                        <label class="tool-pill" title="Subtitles Track">
-                            <i class="fa-solid fa-closed-captioning"></i>
-                            <select id="subtitleTrackSelect" class="tool-select" aria-label="Subtitles" onchange="onSubtitleTrackChange(this.value)">
-                                <option value="off">Subs: Off</option>
-                            </select>
-                        </label>
-
-                        <label for="localSubInput" class="tool-pill" title="Load local .SRT or .VTT file">
-                            <i class="fa-solid fa-file-arrow-up"></i>
-                            <span>+.SRT</span>
-                            <input id="localSubInput" type="file" accept=".srt,.vtt" style="display: none;" onchange="loadLocalSubtitleFile(event)">
-                        </label>
-
-                        <label class="tool-pill" id="qualityPickerWrap" title="Video Resolution">
-                            <i class="fa-solid fa-sliders"></i>
-                            <select id="qualitySelect" class="tool-select" aria-label="Quality" onchange="onQualityChange(this.value)">
-                                <option value="">Quality: Original</option>
-                            </select>
-                        </label>
+                        <div class="hud-left-group">
+                            <button type="button" class="tool-pill" id="hudSettingsBtn" onclick="toggleHudSettings()" title="Audio, Subtitles & Quality Options">
+                                <i class="fa-solid fa-sliders"></i>
+                                <span>Options</span>
+                            </button>
+                        </div>
 
                         <div class="hud-right-group">
                             <button type="button" class="tool-pill" id="rotateScreenBtn" onclick="toggleRotateScreen()" title="Rotate / Landscape">
@@ -478,13 +493,54 @@
 
                             <button type="button" class="tool-pill" id="openBrowserFullBtn" style="display: none;" onclick="openFullPageInBrowser()" title="Open in Full Browser Tab">
                                 <i class="fa-solid fa-up-right-from-square"></i>
-                                <span>Full Tab</span>
+                                <span>Full</span>
                             </button>
 
                             <button type="button" class="tool-pill" id="expandScreenBtn" onclick="toggleSmartFullscreen()" title="Fullscreen">
                                 <i class="fa-solid fa-expand"></i>
                                 <span id="expandBtnLabel">Fullscreen</span>
                             </button>
+                        </div>
+                    </div>
+
+                    <div id="hudSettingsPanel" class="hud-settings-panel" onclick="event.stopPropagation()" ontouchstart="event.stopPropagation()">
+                        <div class="hud-panel-head">
+                            <span><i class="fa-solid fa-sliders" style="color:#60a5fa; margin-right:0.35rem;"></i>Playback Options</span>
+                            <button type="button" class="hud-panel-close" onclick="closeHudSettings()">Done</button>
+                        </div>
+
+                        <div class="hud-setting-row">
+                            <label class="hud-setting-label" for="audioTrackSelect">
+                                <i class="fa-solid fa-headphones"></i> Audio Track
+                            </label>
+                            <select id="audioTrackSelect" class="hud-panel-select" aria-label="Audio Track" onchange="onAudioTrackChange(this.value)">
+                                <option value="0">Audio: Default</option>
+                            </select>
+                        </div>
+
+                        <div class="hud-setting-row">
+                            <label class="hud-setting-label" for="subtitleTrackSelect">
+                                <i class="fa-solid fa-closed-captioning"></i> Subtitles
+                            </label>
+                            <div class="hud-setting-controls">
+                                <select id="subtitleTrackSelect" class="hud-panel-select" aria-label="Subtitles" onchange="onSubtitleTrackChange(this.value)">
+                                    <option value="off">Subs: Off</option>
+                                </select>
+                                <label for="localSubInput" class="tool-pill" title="Load local .SRT or .VTT file">
+                                    <i class="fa-solid fa-file-arrow-up"></i>
+                                    <span>+.SRT</span>
+                                    <input id="localSubInput" type="file" accept=".srt,.vtt" style="display: none;" onchange="loadLocalSubtitleFile(event)">
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="hud-setting-row">
+                            <label class="hud-setting-label" for="qualitySelect">
+                                <i class="fa-solid fa-film"></i> Quality &amp; Compatibility
+                            </label>
+                            <select id="qualitySelect" class="hud-panel-select" aria-label="Quality" onchange="onQualityChange(this.value)">
+                                <option value="">Quality: Original</option>
+                            </select>
                         </div>
                     </div>
 
@@ -514,10 +570,11 @@
                     iOS Safari does not support <strong>.mkv</strong> video playback natively in the browser. Tap a player below to stream smoothly on iPhone/iPad:
                 </p>
                 <div class="ios-compat-actions">
+                    <button class="ios-compat-btn outplayer" onclick="enableH264CompatFallback(getEffectiveCurrentTime(), true, 360)"><i class="fa-solid fa-wand-magic-sparkles"></i> Safe H.264 360p</button>
                     <button class="ios-compat-btn vlc" onclick="openVLC()"><i class="fa-solid fa-cone"></i> Open in VLC</button>
-                    <button class="ios-compat-btn outplayer" onclick="openOutplayer()"><i class="fa-solid fa-play"></i> Open in Outplayer</button>
-                    <button class="ios-compat-btn infuse" onclick="openInfuse()"><i class="fa-solid fa-film"></i> Open in Infuse</button>
-                    <button class="ios-compat-btn dl" onclick="downloadFile()"><i class="fa-solid fa-download"></i> Download File</button>
+                    <button class="ios-compat-btn outplayer" onclick="openOutplayer()"><i class="fa-solid fa-play"></i> Outplayer</button>
+                    <button class="ios-compat-btn infuse" onclick="openMX()"><i class="fa-solid fa-film"></i> MX Player</button>
+                    <button class="ios-compat-btn dl" onclick="downloadFile()"><i class="fa-solid fa-download"></i> Download</button>
                 </div>
             </div>
 
@@ -644,20 +701,59 @@
         let hasValidToken = Boolean(fileToken && !fileToken.includes("{{"));
         let probeUrl = hasValidToken ? `${window.location.origin}/probe/${fileToken}` : "";
         let transcodeUrl = hasValidToken ? `${window.location.origin}/transcode/${fileToken}` : "";
+        let hlsUrl = hasValidToken ? `${window.location.origin}/hls/${fileToken}/index.m3u8` : "";
         let subtitleBaseUrl = hasValidToken ? `${window.location.origin}/subtitle/${fileToken}` : "";
         let switchQualityUrl = hasValidToken ? `${window.location.origin}/api/switch-quality/${fileToken}` : "";
         const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const isAppleWebKit = isIOS || (/safari/i.test(navigator.userAgent) && !/chrome|crios|android|edg/i.test(navigator.userAgent));
         const isMobileDevice = isIOS || /Android|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
         let fileNameLower = (document.getElementById('fileTitleDisplay')?.textContent || '').toLowerCase();
 
         let compatMode = false;
+        let hlsMode = false;
         let canTranscode = true;
         let knownDuration = 0;
         let streamOffset = 0;
         let isDraggingCompat = false;
         let compatUiMounted = false;
+        let compatVideoMode = 'copy';
+        let compatHeight = 480;
+        let probedVideoCodec = '';
+        let triedFmp4Remux = false;
+        let triedH264Fallback = false;
         let plyrInstance = null;
+
+        function isLikelyMkvOrAvi() {
+            return fileNameLower.endsWith('.mkv') || fileNameLower.endsWith('.avi');
+        }
+
+        function canBrowserPlayHevc() {
+            try {
+                const v = document.createElement('video');
+                return Boolean(
+                    v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') ||
+                    v.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"')
+                );
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function toggleHudSettings(forceState) {
+            const panel = document.getElementById('hudSettingsPanel');
+            const btn = document.getElementById('hudSettingsBtn');
+            const wrapper = document.getElementById('playerWrapperBox');
+            if (!panel) return;
+            const next = typeof forceState === 'boolean' ? forceState : !panel.classList.contains('open');
+            panel.classList.toggle('open', next);
+            if (btn) btn.classList.toggle('active-pill', next);
+            if (wrapper && next) wrapper.classList.remove('hud-hidden');
+        }
+
+        function closeHudSettings() {
+            toggleHudSettings(false);
+        }
         let monetagInAppInitialized = false;
         let currentAudioIndex = 0;
         let activeSubtitleBlobUrl = null;
@@ -885,16 +981,29 @@
             pill.classList.toggle('visible', Boolean(visible));
         }
 
-        function buildTranscodeSrc(sec, audioIdx) {
+        function buildTranscodeSrc(sec, audioIdx, vMode = compatVideoMode, height = compatHeight) {
             const params = [];
             if (sec && sec > 0.5) params.push(`t=${Number(sec).toFixed(1)}`);
             if (audioIdx && audioIdx > 0) params.push(`a=${Number(audioIdx)}`);
+            if (vMode === 'h264') {
+                params.push('v=h264');
+                params.push(`h=${Math.max(240, Math.min(720, Number(height) || 480))}`);
+            }
             return params.length ? `${transcodeUrl}?${params.join('&')}` : transcodeUrl;
+        }
+
+        function buildHlsSrc(audioIdx = 0, vMode = 'copy', height = 480) {
+            const params = [`a=${Math.max(0, Number(audioIdx) || 0)}`];
+            if (vMode === 'h264') {
+                params.push('v=h264');
+                params.push(`h=${Math.max(240, Math.min(720, Number(height) || 480))}`);
+            }
+            return `${hlsUrl}?${params.join('&')}`;
         }
 
         function seekCompatTo(targetSec, forcePlay = false) {
             const mediaEl = document.getElementById('player');
-            if (!mediaEl || !transcodeUrl) return;
+            if (!mediaEl || !transcodeUrl || hlsMode) return;
             const target = Math.max(0, targetSec);
 
             let maxBuffered = 0;
@@ -916,47 +1025,174 @@
             mediaEl.muted = false;
             mediaEl.volume = 1;
             mediaEl.querySelectorAll('source').forEach((s) => s.remove());
-            mediaEl.src = buildTranscodeSrc(target, currentAudioIndex);
+            mediaEl.src = buildTranscodeSrc(target, currentAudioIndex, compatVideoMode, compatHeight);
             mediaEl.load();
             if (prevRate !== 1) mediaEl.playbackRate = prevRate;
             updateCompatUi();
             if (shouldPlay) {
-                mediaEl.play().catch(() => showToast('Tap Play to resume audio stream'));
+                mediaEl.play().catch(() => showToast('Tap Play to resume stream'));
             }
         }
 
-        function enableAacCompatMode(startSec, autoPlay, audioIdx = currentAudioIndex, forceReload = false) {
-            if ((compatMode && !forceReload) || !transcodeUrl || !canTranscode) return;
+        function enableIosHlsMode(audioIdx = currentAudioIndex, vMode = 'copy', height = 480, autoPlay = false, resumeSec = 0) {
+            if (!hlsUrl || !canTranscode) return false;
+            const mediaEl = document.getElementById('player');
+            if (!mediaEl) return false;
+
+            hlsMode = true;
+            compatMode = false;
+            compatVideoMode = vMode === 'h264' ? 'h264' : 'copy';
+            compatHeight = Math.max(240, Math.min(720, Number(height) || 480));
+            currentAudioIndex = Math.max(0, Number(audioIdx) || 0);
+            hideCompatBanner();
+
+            const badge = document.getElementById('audioCompatBadge');
+            if (badge) {
+                badge.style.display = 'inline-flex';
+                const txtEl = badge.querySelector('span');
+                if (txtEl) txtEl.textContent = compatVideoMode === 'h264' ? `Safari H.264 ${compatHeight}p` : 'Safari HLS Ready';
+            }
+
+            setBufferingIndicator(true, compatVideoMode === 'h264' ? `Preparing ${compatHeight}p Safari Stream...` : 'Preparing Safari HLS...');
+            mediaEl.muted = false;
+            mediaEl.volume = 1;
+            mediaEl.querySelectorAll('source').forEach((s) => s.remove());
+            mediaEl.src = buildHlsSrc(currentAudioIndex, compatVideoMode, compatHeight);
+            mediaEl.load();
+
+            if (resumeSec > 1) {
+                mediaEl.addEventListener('loadedmetadata', () => {
+                    try {
+                        if (Number.isFinite(mediaEl.duration) && mediaEl.duration > resumeSec) {
+                            mediaEl.currentTime = resumeSec;
+                        }
+                    } catch (_) {}
+                }, { once: true });
+            }
+            if (autoPlay) {
+                mediaEl.play().catch(() => {
+                    showToast('Safari compatibility stream ready — tap Play');
+                });
+            }
+            return true;
+        }
+
+        function enableAacCompatMode(startSec, autoPlay, audioIdx = currentAudioIndex, forceReload = false, vMode = 'copy', height = 480) {
+            if (!forceReload && compatMode && vMode === compatVideoMode) return;
+            if (!transcodeUrl || !canTranscode) return;
+            if (isAppleWebKit) {
+                enableIosHlsMode(audioIdx, vMode, height, autoPlay, startSec);
+                return;
+            }
             const mediaEl = document.getElementById('player');
             if (!mediaEl) return;
 
+            hlsMode = false;
             compatMode = true;
+            compatVideoMode = vMode === 'h264' ? 'h264' : 'copy';
+            compatHeight = Math.max(240, Math.min(720, Number(height) || 480));
             currentAudioIndex = Math.max(0, Number(audioIdx) || 0);
             streamOffset = Math.max(0, startSec || 0);
             hideCompatBanner();
 
             const badge = document.getElementById('audioCompatBadge');
-            if (badge) badge.style.display = 'inline-flex';
+            if (badge) {
+                badge.style.display = 'inline-flex';
+                const txtEl = badge.querySelector('span');
+                if (txtEl) txtEl.textContent = compatVideoMode === 'h264' ? `H.264 ${compatHeight}p Compat` : 'AAC / fMP4 Ready';
+            }
 
             mountCompatControls();
             mediaEl.muted = false;
             mediaEl.volume = 1;
             mediaEl.querySelectorAll('source').forEach((s) => s.remove());
-            mediaEl.src = buildTranscodeSrc(streamOffset, currentAudioIndex);
+            mediaEl.src = buildTranscodeSrc(streamOffset, currentAudioIndex, compatVideoMode, compatHeight);
             mediaEl.load();
             updateCompatUi();
 
             if (autoPlay) {
                 mediaEl.play().catch(() => {
-                    showToast('Audio compatibility ready — tap Play');
+                    showToast('Compatibility stream ready — tap Play');
                 });
             }
+        }
+
+        function enableH264CompatFallback(startSec = 0, autoPlay = true, height = 480) {
+            if (!canTranscode) {
+                showCompatBanner(
+                    'HEVC / Codec Not Supported in Browser',
+                    'Your browser lacks native HEVC/x265 support. Tap <strong>Open in VLC</strong>, <strong>MX Player</strong>, or <strong>Download</strong>.'
+                );
+                return false;
+            }
+            triedH264Fallback = true;
+            const targetH = Math.max(240, Math.min(720, Number(height) || 480));
+            setBufferingIndicator(true, `Switching to H.264 ${targetH}p...`);
+            if (isAppleWebKit && hlsUrl) {
+                enableIosHlsMode(currentAudioIndex, 'h264', targetH, autoPlay, startSec);
+            } else if (transcodeUrl) {
+                enableAacCompatMode(startSec, autoPlay, currentAudioIndex, true, 'h264', targetH);
+            } else {
+                return false;
+            }
+            const qSel = document.getElementById('qualitySelect');
+            if (qSel) {
+                const matchOpt = qSel.querySelector(`option[value="__compat_h264_${targetH}__"]`);
+                if (matchOpt) matchOpt.selected = true;
+            }
+            showToast(`Switched to H.264 ${targetH}p safe video`);
+            return true;
+        }
+
+        function handleBlackVideoDetected(sourceReason = 'black') {
+            if (mediaTag !== 'video') return;
+            const mediaEl = document.getElementById('player');
+            const curSec = getEffectiveCurrentTime();
+            const shouldPlay = mediaEl ? (!mediaEl.paused || curSec > 0) : true;
+
+            if (!canTranscode) {
+                showCompatBanner(
+                    isAppleWebKit ? 'Safari cannot play this container' : 'Black Video Screen? (HEVC / x265 Codec)',
+                    'Your browser cannot decode this video natively. Switch to another resolution in <strong>Options</strong> or tap <strong>Open in VLC</strong> / <strong>MX Player</strong>.'
+                );
+                return;
+            }
+
+            if (isAppleWebKit && hlsUrl) {
+                if (!hlsMode && isLikelyMkvOrAvi()) {
+                    triedFmp4Remux = true;
+                    enableIosHlsMode(currentAudioIndex, 'copy', 480, shouldPlay, curSec);
+                    return;
+                }
+                if (!triedH264Fallback) {
+                    enableH264CompatFallback(curSec, shouldPlay, 480);
+                    return;
+                }
+            } else if (transcodeUrl) {
+                const tryCopyRemuxFirst = !compatMode && !triedFmp4Remux && isLikelyMkvOrAvi() &&
+                    (canBrowserPlayHevc() || sourceReason === 'error');
+                if (tryCopyRemuxFirst) {
+                    triedFmp4Remux = true;
+                    setBufferingIndicator(true, 'Remuxing Container...');
+                    enableAacCompatMode(curSec, shouldPlay, currentAudioIndex, true, 'copy', compatHeight);
+                    return;
+                }
+                if (!triedH264Fallback && compatVideoMode !== 'h264') {
+                    enableH264CompatFallback(curSec, shouldPlay, 480);
+                    return;
+                }
+            }
+
+            showCompatBanner(
+                isAppleWebKit ? 'Safari Playback Limit Reached' : 'Black Video Screen? (HEVC / x265 Codec)',
+                'Live browser decode failed or server transcoder is busy. Tap <strong>Safe H.264 360p</strong>, <strong>Open in VLC</strong> / <strong>MX Player</strong>, or <strong>Download</strong>.'
+            );
         }
 
         function getEffectiveCurrentTime() {
             const mediaEl = document.getElementById('player');
             if (!mediaEl) return 0;
-            return compatMode ? (streamOffset + (mediaEl.currentTime || 0)) : (mediaEl.currentTime || 0);
+            return (compatMode && !hlsMode) ? (streamOffset + (mediaEl.currentTime || 0)) : (mediaEl.currentTime || 0);
         }
 
         function populateAudioTracks(tracks) {
@@ -1011,21 +1247,30 @@
                 opt.value = '';
                 opt.textContent = 'Quality: Original';
                 sel.appendChild(opt);
-                return;
+            } else {
+                qualities.forEach((q) => {
+                    const opt = document.createElement('option');
+                    opt.value = q.current ? '' : (q.file_id || '');
+                    const sz = q.size ? ` (${q.size})` : '';
+                    opt.textContent = `${q.quality}${sz}${q.current ? ' ✓' : ''}`;
+                    if (q.current && compatVideoMode !== 'h264') opt.selected = true;
+                    sel.appendChild(opt);
+                });
             }
-            qualities.forEach((q) => {
-                const opt = document.createElement('option');
-                opt.value = q.current ? '' : (q.file_id || '');
-                const sz = q.size ? ` (${q.size})` : '';
-                opt.textContent = `${q.quality}${sz}${q.current ? ' ✓' : ''}`;
-                if (q.current) opt.selected = true;
-                sel.appendChild(opt);
-            });
+            if (mediaTag === 'video' && canTranscode && transcodeUrl) {
+                [480, 360].forEach((h) => {
+                    const opt = document.createElement('option');
+                    opt.value = `__compat_h264_${h}__`;
+                    opt.textContent = `Safe H.264 ${h}p (Fix Black Screen)`;
+                    if (compatVideoMode === 'h264' && compatHeight === h) opt.selected = true;
+                    sel.appendChild(opt);
+                });
+            }
         }
 
         function onAudioTrackChange(val) {
             const idx = Math.max(0, Number(val) || 0);
-            if (!canTranscode || !transcodeUrl) {
+            if (!canTranscode || (!transcodeUrl && !hlsUrl)) {
                 showToast('Server audio switching unavailable right now');
                 return;
             }
@@ -1033,7 +1278,11 @@
             const mediaEl = document.getElementById('player');
             const wasPlaying = mediaEl ? (!mediaEl.paused || cur > 0) : true;
             setBufferingIndicator(true, 'Switching Audio...');
-            enableAacCompatMode(cur, wasPlaying, idx, true);
+            if (isAppleWebKit && hlsUrl) {
+                enableIosHlsMode(idx, compatVideoMode, compatHeight, wasPlaying, cur);
+            } else {
+                enableAacCompatMode(cur, wasPlaying, idx, true, compatVideoMode, compatHeight);
+            }
             showToast('Switching audio track...');
         }
 
@@ -1130,11 +1379,21 @@
         }
 
         async function onQualityChange(targetFileId) {
-            if (!targetFileId || !switchQualityUrl) return;
+            if (!targetFileId) return;
+            if (targetFileId === '__compat_h264_480__' || targetFileId === '__compat_h264_360__') {
+                const targetH = targetFileId.endsWith('360__') ? 360 : 480;
+                closeHudSettings();
+                const mediaEl = document.getElementById('player');
+                const wasPlaying = mediaEl ? (!mediaEl.paused || getEffectiveCurrentTime() > 0) : true;
+                enableH264CompatFallback(getEffectiveCurrentTime(), wasPlaying, targetH);
+                return;
+            }
+            if (!switchQualityUrl) return;
             const sel = document.getElementById('qualitySelect');
             const resumeTime = getEffectiveCurrentTime();
             const mediaEl = document.getElementById('player');
             const wasPlaying = mediaEl ? !mediaEl.paused : true;
+            closeHudSettings();
             setBufferingIndicator(true, 'Switching Quality...');
             showToast('Switching resolution...');
             try {
@@ -1155,6 +1414,7 @@
                 rawWatchUrl = (data.watch_url || rawWatchUrl).replace(/([?&])webapp=[^&]*&?/g, "$1").replace(/[?&]$/, "");
                 probeUrl = data.probe_url || probeUrl;
                 transcodeUrl = data.transcode_url || transcodeUrl;
+                hlsUrl = data.hls_url || (fileToken ? `${window.location.origin}/hls/${fileToken}/index.m3u8` : hlsUrl);
                 subtitleBaseUrl = data.subtitle_url || subtitleBaseUrl;
                 switchQualityUrl = `${window.location.origin}/api/switch-quality/${fileToken}`;
 
@@ -1167,14 +1427,22 @@
                 if (sizeEl && data.file_size) sizeEl.textContent = data.file_size;
 
                 compatMode = false;
+                hlsMode = false;
                 compatUiMounted = false;
+                compatVideoMode = 'copy';
+                compatHeight = 480;
+                triedFmp4Remux = false;
+                triedH264Fallback = false;
+                probedVideoCodec = '';
                 currentAudioIndex = 0;
                 knownDuration = 0;
                 streamOffset = 0;
                 document.querySelector('.plyr')?.classList.remove('plyr--compat-active');
                 document.getElementById('audioCompatBadge')?.style.setProperty('display', 'none');
 
-                if (mediaEl) {
+                if (isAppleWebKit && isLikelyMkvOrAvi() && hlsUrl && canTranscode) {
+                    enableIosHlsMode(0, 'copy', 480, wasPlaying, resumeTime);
+                } else if (mediaEl) {
                     mediaEl.querySelectorAll('source').forEach((s) => s.remove());
                     mediaEl.src = data.src;
                     mediaEl.load();
@@ -1186,7 +1454,10 @@
                     };
                     mediaEl.addEventListener('loadedmetadata', seekAfterMeta, { once: true });
                 }
-                runStreamProbe(mediaEl);
+                if (mediaTag === 'video' && transcodeUrl) {
+                populateQualityOptions([]);
+            }
+            runStreamProbe(mediaEl);
                 showToast('Quality switched!');
             } catch (_) {
                 showToast('Failed to switch quality');
@@ -1336,13 +1607,27 @@
                     if (typeof info.can_transcode === 'boolean') {
                         canTranscode = info.can_transcode;
                     }
+                    probedVideoCodec = (info.video_codec || '').toLowerCase();
                     populateAudioTracks(info.audio_tracks || []);
                     populateSubtitleTracks(info.subtitle_tracks || []);
                     populateQualityOptions(info.qualities || []);
-                    if (info.needs_aac && canTranscode && !compatMode && !isIOS) {
+
+                    if (isAppleWebKit && isLikelyMkvOrAvi() && hlsUrl && canTranscode && !hlsMode) {
+                        const resumeAt = mediaEl ? mediaEl.currentTime : 0;
+                        const wasPlaying = mediaEl ? (!mediaEl.paused && resumeAt > 0) : false;
+                        enableIosHlsMode(currentAudioIndex, 'copy', 480, wasPlaying, resumeAt);
+                        return;
+                    }
+                    if ((probedVideoCodec === 'hevc' || probedVideoCodec === 'h265') && !canBrowserPlayHevc() && canTranscode && !triedH264Fallback) {
+                        const resumeAt = mediaEl ? getEffectiveCurrentTime() : 0;
+                        const wasPlaying = mediaEl ? (!mediaEl.paused || resumeAt > 0) : false;
+                        enableH264CompatFallback(resumeAt, wasPlaying, 480);
+                        return;
+                    }
+                    if (info.needs_aac && canTranscode && !compatMode && !isAppleWebKit) {
                         const wasPlaying = mediaEl && !mediaEl.paused && mediaEl.currentTime > 0;
                         const resumeAt = mediaEl ? mediaEl.currentTime : 0;
-                        enableAacCompatMode(resumeAt, wasPlaying, currentAudioIndex, false);
+                        enableAacCompatMode(resumeAt, wasPlaying, currentAudioIndex, false, compatVideoMode, compatHeight);
                     }
                 })
                 .catch((err) => { console.warn('Codec probe error:', err); });
@@ -1399,16 +1684,24 @@
                 'fullscreen'
             ];
 
-            if (isIOS && (fileNameLower.endsWith('.mkv') || fileNameLower.endsWith('.avi'))) {
-                showCompatBanner(
-                    'iOS Safari does not support .mkv natively',
-                    'Apple Safari cannot play <strong>.mkv</strong> containers directly. Tap <strong>Open in VLC</strong>, <strong>Outplayer</strong>, or <strong>Infuse</strong> below to play instantly with full audio &amp; subtitles.'
-                );
+            const mediaEl = document.getElementById('player');
+            if (isAppleWebKit && isLikelyMkvOrAvi() && mediaTag === 'video') {
+                if (hlsUrl && canTranscode) {
+                    enableIosHlsMode(0, 'copy', 480, false, 0);
+                } else {
+                    showCompatBanner(
+                        'Safari cannot play .mkv natively',
+                        'Apple Safari cannot play <strong>.mkv</strong> containers directly. Tap <strong>Open in VLC</strong> or <strong>Outplayer</strong> below.'
+                    );
+                }
             }
 
-            const mediaEl = document.getElementById('player');
             if (mediaEl) {
-                mediaEl.addEventListener('loadstart', () => setBufferingIndicator(true, 'Loading Stream...'));
+                let blackScreenChecked = false;
+                mediaEl.addEventListener('loadstart', () => {
+                    blackScreenChecked = false;
+                    setBufferingIndicator(true, 'Loading Stream...');
+                });
                 mediaEl.addEventListener('waiting', () => setBufferingIndicator(true, 'Buffering...'));
                 mediaEl.addEventListener('canplay', () => setBufferingIndicator(false));
                 mediaEl.addEventListener('playing', () => setBufferingIndicator(false));
@@ -1421,40 +1714,40 @@
                         updateCompatUi();
                     }
                     if (mediaTag === 'video' && mediaEl.videoWidth === 0 && mediaEl.videoHeight === 0) {
-                        showCompatBanner(
-                            'Black Video Screen? (HEVC / x265 Codec)',
-                            'Your browser cannot render this video codec natively. Switch to <strong>720p / 480p</strong> in Quality above, or tap <strong>Open in VLC</strong> / <strong>MX Player</strong> / <strong>Download</strong>.'
-                        );
+                        handleBlackVideoDetected('loadedmetadata');
                     }
                 });
 
                 mediaEl.addEventListener('error', () => {
                     setBufferingIndicator(false);
-                    showCompatBanner(
-                        isIOS ? 'Cannot play this format in iOS Safari' : 'Browser cannot play this video codec',
-                        'This file uses a container/codec (like <strong>MKV / HEVC / AC3</strong>) not supported by your browser. Tap <strong>Open in VLC</strong> (or <strong>Outplayer</strong> / <strong>MX Player</strong>) below, or download the file.'
-                    );
+                    handleBlackVideoDetected('error');
                 }, true);
 
                 let audioChecked = false;
                 mediaEl.addEventListener('timeupdate', () => {
                     if (compatMode) {
                         updateCompatUi();
-                        return;
                     }
-                    if (audioChecked || mediaEl.currentTime < 1.2) return;
+                    if (!blackScreenChecked && mediaTag === 'video' && mediaEl.currentTime > 0.6) {
+                        blackScreenChecked = true;
+                        if (mediaEl.videoWidth === 0 && mediaEl.videoHeight === 0) {
+                            handleBlackVideoDetected('timeupdate');
+                            return;
+                        }
+                    }
+                    if (compatMode || hlsMode || audioChecked || mediaEl.currentTime < 1.2) return;
                     audioChecked = true;
                     const noDecodedAudio =
                         (typeof mediaEl.webkitAudioDecodedByteCount === 'number' && mediaEl.webkitAudioDecodedByteCount === 0) ||
                         (mediaEl.mozHasAudio === false) ||
                         (mediaEl.audioTracks && mediaEl.audioTracks.length === 0);
                     if (noDecodedAudio) {
-                        if (!isIOS && transcodeUrl && canTranscode) {
+                        if (!isAppleWebKit && transcodeUrl && canTranscode) {
                             enableAacCompatMode(mediaEl.currentTime, true);
                         } else {
                             showCompatBanner(
-                                'No Sound? Unsupported Browser Audio Codec (Dolby E-AC-3 / AC3 / DTS)',
-                                'This video uses <strong>Dolby E-AC-3 / AC3 / DTS</strong> audio which web browsers cannot decode natively. Tap <strong>Open in VLC</strong> (or <strong>MX Player</strong> / <strong>Outplayer</strong>) below for full sound!'
+                                'No Sound? Unsupported Audio Codec (Dolby E-AC-3 / AC3 / DTS)',
+                                'This video uses <strong>Dolby E-AC-3 / AC3 / DTS</strong> audio. Tap <strong>Open in VLC</strong> (or <strong>MX Player</strong> / <strong>Outplayer</strong>) below for full sound!'
                             );
                         }
                     }
@@ -1484,14 +1777,16 @@
                     }, true);
                 }
 
-                // Sync inside-player top HUD with Plyr control visibility while preserving active dropdowns
+                // Sync inside-player top HUD & Options panel with Plyr visibility and close Options on outside tap
                 const wrapperBox = document.getElementById('playerWrapperBox');
                 const hudBar = document.getElementById('playerMediaToolbar');
+                const settingsPanel = document.getElementById('hudSettingsPanel');
                 let hudPinned = false;
                 const setHudHidden = (hide) => {
                     if (!wrapperBox) return;
                     const playing = mediaEl && !mediaEl.paused && !mediaEl.ended;
-                    wrapperBox.classList.toggle('hud-hidden', Boolean(hide && playing && !hudPinned));
+                    const panelOpen = Boolean(settingsPanel && settingsPanel.classList.contains('open'));
+                    wrapperBox.classList.toggle('hud-hidden', Boolean(hide && playing && !hudPinned && !panelOpen));
                 };
                 if (hudBar) {
                     hudBar.addEventListener('focusin', () => { hudPinned = true; setHudHidden(false); });
@@ -1503,7 +1798,15 @@
                 if (wrapperBox) {
                     wrapperBox.addEventListener('mousemove', () => setHudHidden(false));
                     wrapperBox.addEventListener('touchstart', () => setHudHidden(false), { passive: true });
+                    wrapperBox.addEventListener('click', () => {
+                        if (settingsPanel && settingsPanel.classList.contains('open')) closeHudSettings();
+                    });
                 }
+                document.addEventListener('click', (ev) => {
+                    if (settingsPanel && settingsPanel.classList.contains('open') && wrapperBox && !wrapperBox.contains(ev.target)) {
+                        closeHudSettings();
+                    }
+                });
                 if (plyrInstance && typeof plyrInstance.on === 'function') {
                     plyrInstance.on('controlsshown', () => setHudHidden(false));
                     plyrInstance.on('controlshidden', () => setHudHidden(true));
@@ -1514,6 +1817,9 @@
                 console.warn('Plyr initialization fallback to native video controls:', e);
             }
 
+            if (mediaTag === 'video' && transcodeUrl) {
+                populateQualityOptions([]);
+            }
             runStreamProbe(mediaEl);
         });
 

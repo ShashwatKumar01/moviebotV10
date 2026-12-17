@@ -560,6 +560,8 @@ class TestAutoFilterCore(unittest.TestCase):
 
     def test_media_probe_and_transcode_helpers(self):
         from util.media_probe import (
+            build_hls_playlist,
+            build_hls_segment_cmd,
             build_subtitle_vtt_cmd,
             build_transcode_cmd,
             detect_mkv_audio_markers,
@@ -597,7 +599,14 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertTrue(mkv_info["needs_aac"])
         self.assertEqual(mkv_info["video_codec"], "av1")
 
-        cmd = build_transcode_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", start_sec=120.5, audio_index=1)
+        cmd = build_transcode_cmd(
+            "/usr/bin/ffmpeg",
+            "http://127.0.0.1:8080/AgAD3y89967",
+            start_sec=120.5,
+            audio_index=1,
+            video_codec_mode="copy",
+            source_video_codec="hevc",
+        )
         self.assertIn("-noaccurate_seek", cmd)
         self.assertIn("-ss", cmd)
         self.assertIn("120.500", cmd)
@@ -606,7 +615,66 @@ class TestAutoFilterCore(unittest.TestCase):
         self.assertIn("-start_at_zero", cmd)
         self.assertIn("-c:v", cmd)
         self.assertIn("copy", cmd)
+        self.assertIn("-tag:v", cmd)
+        self.assertIn("hvc1", cmd)
         self.assertIn("aac", cmd)
+
+        cmd_h264 = build_transcode_cmd(
+            "/usr/bin/ffmpeg",
+            "http://127.0.0.1:8080/AgAD3y89967",
+            start_sec=30.0,
+            audio_index=0,
+            video_codec_mode="h264",
+            max_height=480,
+            source_video_codec="hevc",
+        )
+        self.assertIn("libx264", cmd_h264)
+        self.assertIn("yuv420p", cmd_h264)
+        self.assertIn("-threads", cmd_h264)
+        self.assertIn("scale=-2:480:flags=fast_bilinear", cmd_h264)
+        self.assertNotIn("-noaccurate_seek", cmd_h264)
+
+        m3u8 = build_hls_playlist(
+            25.0,
+            "/hls/AgAD3y89967/seg",
+            segment_seconds=10,
+            audio_index=1,
+            video_codec_mode="h264",
+            height=360,
+        )
+        self.assertIn("#EXTM3U", m3u8)
+        self.assertIn("#EXT-X-PLAYLIST-TYPE:VOD", m3u8)
+        self.assertIn("/hls/AgAD3y89967/seg/0.ts?a=1&v=h264&h=360", m3u8)
+        self.assertIn("/hls/AgAD3y89967/seg/2.ts?a=1&v=h264&h=360", m3u8)
+        self.assertIn("#EXT-X-ENDLIST", m3u8)
+
+        hls_seg_copy = build_hls_segment_cmd(
+            "/usr/bin/ffmpeg",
+            "http://127.0.0.1:8080/AgAD3y89967",
+            20.0,
+            10.0,
+            audio_index=0,
+            source_video_codec="hevc",
+            video_codec_mode="copy",
+        )
+        self.assertIn("hevc_mp4toannexb", hls_seg_copy)
+        self.assertIn("-output_ts_offset", hls_seg_copy)
+        self.assertIn("20.000", hls_seg_copy)
+        self.assertIn("mpegts", hls_seg_copy)
+
+        hls_seg_h264 = build_hls_segment_cmd(
+            "/usr/bin/ffmpeg",
+            "http://127.0.0.1:8080/AgAD3y89967",
+            10.0,
+            10.0,
+            audio_index=1,
+            source_video_codec="hevc",
+            video_codec_mode="h264",
+            max_height=360,
+        )
+        self.assertIn("libx264", hls_seg_h264)
+        self.assertIn("scale=-2:360:flags=fast_bilinear", hls_seg_h264)
+        self.assertIn("0:a:1", hls_seg_h264)
 
         sub_cmd = build_subtitle_vtt_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", sub_index=2)
         self.assertIn("0:s:2", sub_cmd)
@@ -1576,7 +1644,13 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertIn("audioTrackSelect", html_wa)
             self.assertIn("subtitleTrackSelect", html_wa)
             self.assertIn("qualitySelect", html_wa)
+            self.assertIn("hudSettingsBtn", html_wa)
+            self.assertIn("hudSettingsPanel", html_wa)
+            self.assertIn("enableIosHlsMode", html_wa)
+            self.assertIn("enableH264CompatFallback", html_wa)
+            self.assertIn("handleBlackVideoDetected", html_wa)
             self.assertIn("player-inner-hud", html_wa)
+            self.assertNotIn("overflow-x: auto", html_wa)
             self.assertLess(html_wa.index('id="playerWrapperBox"'), html_wa.index('id="playerMediaToolbar"'))
             self.assertLess(html_wa.index('id="playerMediaToolbar"'), html_wa.index('id="player"'))
 
@@ -1734,6 +1808,86 @@ class TestAutoFilterCore(unittest.TestCase):
 
         asyncio.run(_exercise())
         runtime_config.reset_runtime_state_for_tests()
+
+    def test_route_hls_and_transcode_handlers(self):
+        import asyncio
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from aiohttp.test_utils import make_mocked_request
+
+        # Provide minimal lightweight stubs for bot/DB modules imported by plugins.route
+        fake_lazybot = MagicMock(
+            multi_clients={0: MagicMock()},
+            work_loads={0: 0},
+            LazyPrincessBot=MagicMock(username="iMoviesMagic_Bot"),
+        )
+        fake_exc = MagicMock(FIleNotFound=type("FIleNotFound", (Exception,), {"message": "Not Found"}), InvalidHash=type("InvalidHash", (Exception,), {"message": "Invalid Hash"}))
+        fake_custom_dl = MagicMock(ByteStreamer=MagicMock())
+        fake_zzint = MagicMock(StartTime=0.0, __version__="1.0")
+        fake_info = MagicMock(LOG_CHANNEL=-100123, URL="https://go.onlinemp4.com/", AUTH_CHANNEL=0)
+        fake_utils = MagicMock(get_readable_time=lambda s: "0s", temp=SimpleNamespace(U_NAME="iMoviesMagic_Bot"))
+        fake_stream_helper = MagicMock()
+
+        with patch.dict(sys.modules, {
+            "lazybot": fake_lazybot,
+            "server.exceptions": fake_exc,
+            "util.custom_dl": fake_custom_dl,
+            "zzint": fake_zzint,
+            "info": fake_info,
+            "utils": fake_utils,
+            "util.stream_helper": fake_stream_helper,
+        }):
+            sys.modules.pop("plugins.route", None)
+            from plugins import route as route_mod
+
+            route_mod._PROBE_CACHE.clear()
+            route_mod._PROBE_CACHE[9967] = {
+                "duration": 35.0,
+                "video_codec": "hevc",
+                "audio_codecs": ["eac3"],
+                "needs_aac": True,
+                "audio_tracks": [],
+                "subtitle_tracks": [],
+                "qualities": [],
+            }
+            fake_file_id = SimpleNamespace(file_name="Movie.2026.HEVC.mkv", file_size=1024)
+
+            async def _exercise():
+                with patch.object(route_mod, "_get_verified_streamer", AsyncMock(return_value=(0, MagicMock(), fake_file_id))), \
+                        patch.object(route_mod, "get_ffmpeg_exe", return_value="/usr/bin/ffmpeg"):
+                    req_pl = make_mocked_request(
+                        "GET",
+                        "/hls/AgAD3y9967/index.m3u8?a=1&v=h264&h=480",
+                        match_info={"token": "AgAD3y9967"},
+                    )
+                    resp_pl = await route_mod.hls_playlist_handler(req_pl)
+                    self.assertEqual(resp_pl.status, 200)
+                    self.assertEqual(resp_pl.content_type, "application/vnd.apple.mpegurl")
+                    self.assertIn("/hls/AgAD3y9967/seg/0.ts?a=1&v=h264&h=480", resp_pl.text)
+                    self.assertIn("/hls/AgAD3y9967/seg/3.ts?a=1&v=h264&h=480", resp_pl.text)
+                    self.assertIn("#EXT-X-ENDLIST", resp_pl.text)
+
+                    req_seg_head = make_mocked_request(
+                        "HEAD",
+                        "/hls/AgAD3y9967/seg/0.ts",
+                        match_info={"token": "AgAD3y9967", "seg_idx": "0"},
+                    )
+                    resp_seg_head = await route_mod.hls_segment_handler(req_seg_head)
+                    self.assertEqual(resp_seg_head.status, 200)
+                    self.assertEqual(resp_seg_head.headers["Content-Type"], "video/mp2t")
+
+                    req_tc_head = make_mocked_request(
+                        "HEAD",
+                        "/transcode/AgAD3y9967?v=h264&h=480",
+                        match_info={"path": "AgAD3y9967"},
+                    )
+                    resp_tc_head = await route_mod.transcode_handler(req_tc_head)
+                    self.assertEqual(resp_tc_head.status, 200)
+                    self.assertEqual(resp_tc_head.headers["Content-Type"], "video/mp4")
+
+            asyncio.run(_exercise())
+            route_mod._PROBE_CACHE.clear()
 
 
 if __name__ == "__main__":
