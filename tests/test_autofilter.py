@@ -1573,6 +1573,9 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertIn("audioTrackSelect", html_wa)
             self.assertIn("subtitleTrackSelect", html_wa)
             self.assertIn("qualitySelect", html_wa)
+            self.assertIn("player-inner-hud", html_wa)
+            self.assertLess(html_wa.index('id="playerWrapperBox"'), html_wa.index('id="playerMediaToolbar"'))
+            self.assertLess(html_wa.index('id="playerMediaToolbar"'), html_wa.index('id="player"'))
 
             # 2. Browser mode (no webapp) injects Adsterra web tags and omits Monetag Mini App SDK
             req_br = SimpleNamespace(

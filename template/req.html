@@ -128,27 +128,19 @@
         }
         .player-buffering-pill.visible { display: inline-flex; }
 
-        .stage-exit-bar {
-            position: absolute; top: 12px; right: 12px; z-index: 40;
-            display: none; gap: 0.45rem;
-        }
-        .stage-exit-btn {
-            display: inline-flex; align-items: center; gap: 0.35rem;
-            padding: 0.42rem 0.78rem; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.22);
-            background: rgba(7, 10, 18, 0.85); color: #fff; font-size: 0.76rem; font-weight: 700;
-            cursor: pointer; backdrop-filter: blur(10px);
+        .player-stage {
+            position: relative;
+            margin-bottom: 1rem;
         }
         .player-stage.stage-theater {
             position: fixed; inset: 0; z-index: 900; margin: 0;
-            background: #05070e; display: flex; align-items: center; justify-content: center; padding: 0.4rem;
+            background: #05070e; display: flex; align-items: center; justify-content: center; padding: 0;
         }
         .player-stage.stage-theater .player-wrapper {
             width: 100%; height: 100%; max-height: 100vh; border-radius: 0;
             display: flex; align-items: center; justify-content: center;
         }
         .player-stage.stage-theater .plyr--video { max-height: 100vh; width: 100%; border-radius: 0; }
-        .player-stage.stage-theater .stage-exit-bar,
-        .player-stage.stage-rotated .stage-exit-bar { display: flex; }
 
         .player-stage.stage-rotated {
             position: fixed; top: 50%; left: 50%;
@@ -166,26 +158,40 @@
             width: 100%; height: 100%; max-height: 100vw; border-radius: 0;
         }
 
-        .player-toolbar {
-            display: flex; flex-wrap: wrap; align-items: center; gap: 0.48rem;
-            margin-bottom: 1rem;
+        /* Inside-Player Top HUD Overlay (visible inside normal, fullscreen & rotated player) */
+        .player-inner-hud {
+            position: absolute; top: 0; left: 0; right: 0; z-index: 28;
+            display: flex; align-items: center; gap: 0.36rem;
+            padding: 0.55rem 0.65rem 1.45rem;
+            background: linear-gradient(180deg, rgba(5, 8, 16, 0.88) 0%, rgba(5, 8, 16, 0.48) 58%, transparent 100%);
+            overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+            transition: opacity 0.25s ease, transform 0.25s ease;
+        }
+        .player-inner-hud::-webkit-scrollbar { display: none; }
+        .player-wrapper.hud-hidden .player-inner-hud {
+            opacity: 0; pointer-events: none; transform: translateY(-6px);
+        }
+        .hud-right-group {
+            display: inline-flex; align-items: center; gap: 0.36rem;
+            margin-left: auto; flex-shrink: 0;
         }
         .tool-pill {
-            display: inline-flex; align-items: center; gap: 0.4rem;
-            background: var(--bg-surface); border: 1px solid var(--border-subtle);
-            border-radius: 11px; padding: 0.42rem 0.68rem;
-            color: var(--text-main); font-size: 0.78rem; font-weight: 600;
-            cursor: pointer; transition: all 0.18s ease;
+            display: inline-flex; align-items: center; gap: 0.32rem; flex-shrink: 0;
+            background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(255, 255, 255, 0.16);
+            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+            border-radius: 9px; padding: 0.32rem 0.56rem;
+            color: var(--text-main); font-size: 0.73rem; font-weight: 600;
+            cursor: pointer; transition: all 0.18s ease; white-space: nowrap;
         }
-        .tool-pill:hover { background: var(--bg-card-hover); border-color: var(--border-highlight); }
-        .tool-pill i { color: #60a5fa; }
+        .tool-pill:hover { background: rgba(30, 41, 59, 0.92); border-color: var(--border-highlight); }
+        .tool-pill i { color: #60a5fa; font-size: 0.72rem; }
         .tool-select {
             background: transparent; border: none; color: #f8fafc;
-            font-family: inherit; font-size: 0.78rem; font-weight: 700;
-            outline: none; cursor: pointer; max-width: 148px;
+            font-family: inherit; font-size: 0.73rem; font-weight: 700;
+            outline: none; cursor: pointer; max-width: 118px;
         }
         .tool-select option { background: #0f172a; color: #f8fafc; }
-        .tool-pill.active-pill { border-color: rgba(59, 130, 246, 0.65); background: rgba(59, 130, 246, 0.18); }
+        .tool-pill.active-pill { border-color: rgba(59, 130, 246, 0.75); background: rgba(59, 130, 246, 0.28); }
 
         /* AAC Compat Seek Controls */
         .plyr--compat-active .plyr__controls .plyr__controls__item:first-child { margin-right: 0 !important; }
@@ -435,68 +441,63 @@
     <div class="page-shell">
         <main class="main-container">
             <div id="playerStage" class="player-stage">
-                <div class="player-wrapper">
+                <div class="player-wrapper" id="playerWrapperBox">
+                    <div class="player-inner-hud" id="playerMediaToolbar" onclick="event.stopPropagation()" ontouchstart="event.stopPropagation()">
+                        <label class="tool-pill" title="Audio Track">
+                            <i class="fa-solid fa-headphones"></i>
+                            <select id="audioTrackSelect" class="tool-select" aria-label="Audio Track" onchange="onAudioTrackChange(this.value)">
+                                <option value="0">Audio: Default</option>
+                            </select>
+                        </label>
+
+                        <label class="tool-pill" title="Subtitles Track">
+                            <i class="fa-solid fa-closed-captioning"></i>
+                            <select id="subtitleTrackSelect" class="tool-select" aria-label="Subtitles" onchange="onSubtitleTrackChange(this.value)">
+                                <option value="off">Subs: Off</option>
+                            </select>
+                        </label>
+
+                        <label for="localSubInput" class="tool-pill" title="Load local .SRT or .VTT file">
+                            <i class="fa-solid fa-file-arrow-up"></i>
+                            <span>+.SRT</span>
+                            <input id="localSubInput" type="file" accept=".srt,.vtt" style="display: none;" onchange="loadLocalSubtitleFile(event)">
+                        </label>
+
+                        <label class="tool-pill" id="qualityPickerWrap" title="Video Resolution">
+                            <i class="fa-solid fa-sliders"></i>
+                            <select id="qualitySelect" class="tool-select" aria-label="Quality" onchange="onQualityChange(this.value)">
+                                <option value="">Quality: Original</option>
+                            </select>
+                        </label>
+
+                        <div class="hud-right-group">
+                            <button type="button" class="tool-pill" id="rotateScreenBtn" onclick="toggleRotateScreen()" title="Rotate / Landscape">
+                                <i class="fa-solid fa-rotate"></i>
+                                <span>Rotate</span>
+                            </button>
+
+                            <button type="button" class="tool-pill" id="openBrowserFullBtn" style="display: none;" onclick="openFullPageInBrowser()" title="Open in Full Browser Tab">
+                                <i class="fa-solid fa-up-right-from-square"></i>
+                                <span>Full Tab</span>
+                            </button>
+
+                            <button type="button" class="tool-pill" id="expandScreenBtn" onclick="toggleSmartFullscreen()" title="Fullscreen">
+                                <i class="fa-solid fa-expand"></i>
+                                <span id="expandBtnLabel">Fullscreen</span>
+                            </button>
+                        </div>
+                    </div>
+
                     <tag id="player" class="player" playsinline webkit-playsinline x-webkit-airplay="allow" controls preload="metadata">
                         <source src="{{SRC}}" {{TYPE_ATTR}}>
                         Your browser does not support media playback.
                     </tag>
+
                     <div id="playerBufferingPill" class="player-buffering-pill">
                         <i class="fa-solid fa-spinner fa-spin"></i>
                         <span id="playerBufferingText">Loading Stream...</span>
                     </div>
                 </div>
-                <div class="stage-exit-bar">
-                    <button type="button" class="stage-exit-btn" onclick="toggleRotateScreen()" title="Rotate / Landscape">
-                        <i class="fa-solid fa-mobile-screen"></i><span>Rotate</span>
-                    </button>
-                    <button type="button" class="stage-exit-btn" onclick="exitStageModes()">
-                        <i class="fa-solid fa-compress"></i><span>Exit View</span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="player-toolbar" id="playerMediaToolbar">
-                <label class="tool-pill" title="Audio Track">
-                    <i class="fa-solid fa-headphones"></i>
-                    <select id="audioTrackSelect" class="tool-select" aria-label="Audio Track" onchange="onAudioTrackChange(this.value)">
-                        <option value="0">Audio: Default</option>
-                    </select>
-                </label>
-
-                <label class="tool-pill" title="Subtitles Track">
-                    <i class="fa-solid fa-closed-captioning"></i>
-                    <select id="subtitleTrackSelect" class="tool-select" aria-label="Subtitles" onchange="onSubtitleTrackChange(this.value)">
-                        <option value="off">Subs: Off</option>
-                    </select>
-                </label>
-
-                <label for="localSubInput" class="tool-pill" title="Load local .SRT or .VTT file">
-                    <i class="fa-solid fa-file-arrow-up"></i>
-                    <span>+.SRT</span>
-                    <input id="localSubInput" type="file" accept=".srt,.vtt" style="display: none;" onchange="loadLocalSubtitleFile(event)">
-                </label>
-
-                <label class="tool-pill" id="qualityPickerWrap" title="Video Resolution">
-                    <i class="fa-solid fa-sliders"></i>
-                    <select id="qualitySelect" class="tool-select" aria-label="Quality" onchange="onQualityChange(this.value)">
-                        <option value="">Quality: Original</option>
-                    </select>
-                </label>
-
-                <button type="button" class="tool-pill" id="rotateScreenBtn" onclick="toggleRotateScreen()">
-                    <i class="fa-solid fa-rotate"></i>
-                    <span>Rotate</span>
-                </button>
-
-                <button type="button" class="tool-pill" id="expandScreenBtn" onclick="toggleSmartFullscreen()">
-                    <i class="fa-solid fa-expand"></i>
-                    <span>Fullscreen</span>
-                </button>
-
-                <button type="button" class="tool-pill" id="openBrowserFullBtn" style="display: none;" onclick="openFullPageInBrowser()">
-                    <i class="fa-solid fa-up-right-from-square"></i>
-                    <span>Full Browser</span>
-                </button>
             </div>
 
             <div class="ad-frame" id="topAdFrame">
@@ -1199,6 +1200,15 @@
             openExternalTarget(rawWatchUrl);
         }
 
+        function _syncStageUi(expanded) {
+            const lbl = document.getElementById('expandBtnLabel');
+            const btn = document.getElementById('expandScreenBtn');
+            const ico = btn ? btn.querySelector('i') : null;
+            if (lbl) lbl.textContent = expanded ? 'Exit' : 'Fullscreen';
+            if (ico) ico.className = expanded ? 'fa-solid fa-compress' : 'fa-solid fa-expand';
+            if (btn) btn.classList.toggle('active-pill', Boolean(expanded));
+        }
+
         function exitStageModes() {
             const stage = document.getElementById('playerStage');
             isRotatedView = false;
@@ -1216,7 +1226,7 @@
                 try { window.Telegram.WebApp.exitFullscreen(); } catch (_) {}
             }
             document.getElementById('rotateScreenBtn')?.classList.remove('active-pill');
-            document.getElementById('expandScreenBtn')?.classList.remove('active-pill');
+            _syncStageUi(false);
         }
 
         document.addEventListener('fullscreenchange', () => {
@@ -1226,7 +1236,7 @@
                 const stage = document.getElementById('playerStage');
                 if (stage) stage.classList.remove('stage-rotated', 'stage-theater');
                 document.getElementById('rotateScreenBtn')?.classList.remove('active-pill');
-                document.getElementById('expandScreenBtn')?.classList.remove('active-pill');
+                _syncStageUi(false);
             }
         });
 
@@ -1234,7 +1244,7 @@
             const stage = document.getElementById('playerStage');
             const tg = window.Telegram?.WebApp;
 
-            if (isTheaterView || document.fullscreenElement) {
+            if (isTheaterView || isRotatedView || document.fullscreenElement) {
                 exitStageModes();
                 return;
             }
@@ -1247,7 +1257,7 @@
                 stage.classList.remove('stage-rotated');
                 stage.classList.add('stage-theater');
             }
-            document.getElementById('expandScreenBtn')?.classList.add('active-pill');
+            _syncStageUi(true);
 
             if (hasTgWebApp && tg && typeof tg.requestFullscreen === 'function' && !tg.isFullscreen) {
                 try { tg.requestFullscreen(); } catch (_) {}
@@ -1266,7 +1276,7 @@
             }
 
             if (!nativeEntered && hasTgWebApp && !isMobileDevice) {
-                showToast('Tap "Full Browser" if Telegram Desktop modal feels small');
+                showToast('Tap "Full Tab" if Telegram Desktop modal feels small');
             }
         }
 
@@ -1295,6 +1305,7 @@
                     await screen.orientation.lock('landscape');
                     isRotatedView = true;
                     if (btn) btn.classList.add('active-pill');
+                    _syncStageUi(true);
                     return;
                 } catch (_) {
                     stage.classList.remove('stage-theater');
@@ -1308,7 +1319,8 @@
             stage.classList.remove('stage-theater');
             stage.classList.add('stage-rotated');
             if (btn) btn.classList.add('active-pill');
-            showToast('Landscape view active — tap Exit View to restore');
+            _syncStageUi(true);
+            showToast('Landscape view active — tap Exit to restore');
         }
 
         function runStreamProbe(mediaEl) {
@@ -1470,6 +1482,33 @@
                         ev.stopPropagation();
                         toggleSmartFullscreen();
                     }, true);
+                }
+
+                // Sync inside-player top HUD with Plyr control visibility while preserving active dropdowns
+                const wrapperBox = document.getElementById('playerWrapperBox');
+                const hudBar = document.getElementById('playerMediaToolbar');
+                let hudPinned = false;
+                const setHudHidden = (hide) => {
+                    if (!wrapperBox) return;
+                    const playing = mediaEl && !mediaEl.paused && !mediaEl.ended;
+                    wrapperBox.classList.toggle('hud-hidden', Boolean(hide && playing && !hudPinned));
+                };
+                if (hudBar) {
+                    hudBar.addEventListener('focusin', () => { hudPinned = true; setHudHidden(false); });
+                    hudBar.addEventListener('focusout', () => {
+                        hudPinned = false;
+                        setTimeout(() => { if (!hudPinned) setHudHidden(false); }, 150);
+                    });
+                }
+                if (wrapperBox) {
+                    wrapperBox.addEventListener('mousemove', () => setHudHidden(false));
+                    wrapperBox.addEventListener('touchstart', () => setHudHidden(false), { passive: true });
+                }
+                if (plyrInstance && typeof plyrInstance.on === 'function') {
+                    plyrInstance.on('controlsshown', () => setHudHidden(false));
+                    plyrInstance.on('controlshidden', () => setHudHidden(true));
+                    plyrInstance.on('pause', () => setHudHidden(false));
+                    plyrInstance.on('ended', () => setHudHidden(false));
                 }
             } catch (e) {
                 console.warn('Plyr initialization fallback to native video controls:', e);
