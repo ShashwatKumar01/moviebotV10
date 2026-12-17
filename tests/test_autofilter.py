@@ -1447,14 +1447,41 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertEqual(sec_targets[0]["ref"], -100777666555)
             self.assertEqual(sec_targets[0]["url"], "https://t.me/+SecInvite")
 
-            # Simplified /admin panel keeps Force-Sub, Stream, and Stats without complex Ads submenus
+            # /admin keeps Ads & Mode Controls (including Popunder toggle) without complex Ad Codes menu
             home_text, home_kb = admin_panel._build_home_view()
             flat_cbs = [btn.callback_data for row in home_kb.inline_keyboard for btn in row]
             self.assertIn("adm:fsub:primary", flat_cbs)
+            self.assertIn("adm:ads", flat_cbs)
             self.assertIn("adm:stream", flat_cbs)
             self.assertIn("adm:stats", flat_cbs)
-            self.assertNotIn("adm:ads", flat_cbs)
             self.assertNotIn("adm:codes", flat_cbs)
+
+            ads_text, ads_kb = admin_panel._build_ads_view()
+            ads_cbs = [btn.callback_data for row in ads_kb.inline_keyboard for btn in row]
+            self.assertIn("adm:ads_toggle_master", ads_cbs)
+            self.assertIn("adm:ads_toggle_aud", ads_cbs)
+            self.assertIn("adm:ads_toggle_pop", ads_cbs)
+            self.assertNotIn("adm:codes", ads_cbs)
+
+            # Toggle Popunder OFF via /admin callback -> strips ad_head_script while keeping banners
+            q_pop = MockCallbackQuery()
+            q_pop.from_user = SimpleNamespace(id=555)
+            q_pop.answer = AsyncMock()
+            q_pop.message = MagicMock()
+            q_pop.message.edit_text = AsyncMock()
+            q_pop.data = "adm:ads_toggle_pop"
+            run_sync(runtime_config.update_runtime_config({
+                "ads_enabled": True,
+                "popunder_enabled": True,
+                "ad_head_script": "<script>pop()</script>",
+                "ad_top_html": "<div>TOP</div>",
+            }))
+            run_sync(admin_panel.handle_admin_callback(client, q_pop, extra_admins={555}))
+            self.assertFalse(runtime_config.is_popunder_enabled())
+            from util.render_template import inject_ad_slots
+            rendered_no_pop = inject_ad_slots("{{AD_HEAD_SCRIPT}}|{{AD_TOP_HTML}}", include_ads=True)
+            self.assertEqual(rendered_no_pop, "|<div>TOP</div>")
+            self.assertIn("<script>pop()</script>", runtime_config.get_ad_snippets()["ad_head_script"])
 
             # Gate domain normalization & Monetag SDK script resolution via runtime_config
             run_sync(runtime_config.update_runtime_config({
@@ -1540,6 +1567,9 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertNotIn("<script>pop()</script>", html_wa)
             self.assertIn("toggleSmartFullscreen", html_wa)
             self.assertIn("toggleRotateScreen", html_wa)
+            self.assertIn("document.documentElement", html_wa)
+            self.assertIn("z-index: 900", html_wa)
+            self.assertIn("z-index: 950", html_wa)
             self.assertIn("audioTrackSelect", html_wa)
             self.assertIn("subtitleTrackSelect", html_wa)
             self.assertIn("qualitySelect", html_wa)
@@ -1562,6 +1592,15 @@ class TestAutoFilterCore(unittest.TestCase):
             html_usr = run_sync(render_page(42, "abc123", request=req_usr))
             self.assertNotIn("data-zone='12508981'", html_usr)
             self.assertNotIn("<script>pop()</script>", html_usr)
+
+            # 4. Master Ads OFF removes BOTH Adsterra AND Monetag SDK even with adp preview token
+            run_sync(runtime_config.update_runtime_config({"ads_enabled": False, "ads_admin_only": False}))
+            html_master_off_wa = run_sync(render_page(42, "abc123", request=req_wa))
+            html_master_off_br = run_sync(render_page(42, "abc123", request=req_br))
+            self.assertNotIn("data-zone='12508981'", html_master_off_wa)
+            self.assertNotIn("<script>pop()</script>", html_master_off_wa)
+            self.assertNotIn("<script>pop()</script>", html_master_off_br)
+            self.assertNotIn("<div>TOP</div>", html_master_off_br)
         runtime_config.reset_runtime_state_for_tests()
 
     def test_stream_player_modes_admin_and_6h_stream_post(self):

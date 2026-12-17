@@ -17,6 +17,8 @@ def inject_ad_slots(html_text: str, *, include_ads: bool) -> str:
     """Replace `{{AD_*}}` placeholders with live Adsterra/Monetag snippets or empty strings."""
     if include_ads:
         snippets = runtime_config.get_ad_snippets()
+        if not runtime_config.is_popunder_enabled():
+            snippets["ad_head_script"] = ""
     else:
         snippets = {
             "ad_head_script": "",

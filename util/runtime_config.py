@@ -24,6 +24,7 @@ _DEFAULT_STATE: dict[str, Any] = {
     "force_sub_check_admins": None,   # None = fallback to FORCE_SUB_CHECK_ADMINS env
     "ads_enabled": True,              # Master switch: False disables ads everywhere
     "ads_admin_only": True,           # True = Test Mode (only admins see ads/gate)
+    "popunder_enabled": True,         # True = include ad_head_script (Popunder), False = banners only
     "ads_frequency": "per_file",      # "per_file" | "verify_12h" | "verify_24h"
     "ads_timer_seconds": 4,           # 0 = instant link (no wait); 1..30 = countdown seconds
     "web_ads_enabled": True,          # Ad slots on req.html / dl.html
@@ -138,7 +139,7 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
         val = doc[key]
         if key in ("primary_auth_channels", "secondary_auth_channels"):
             _STATE[key] = _clean_channel_list(val)
-        elif key in ("ads_enabled", "ads_admin_only", "web_ads_enabled"):
+        elif key in ("ads_enabled", "ads_admin_only", "web_ads_enabled", "popunder_enabled"):
             if val is not None:
                 _STATE[key] = bool(val)
         elif key == "miniapp_player_enabled":
@@ -298,6 +299,10 @@ def is_ads_enabled() -> bool:
 
 def is_ads_admin_only() -> bool:
     return bool(_STATE.get("ads_admin_only", True))
+
+
+def is_popunder_enabled() -> bool:
+    return bool(_STATE.get("popunder_enabled", True))
 
 
 def get_ads_frequency() -> str:

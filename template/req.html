@@ -139,7 +139,7 @@
             cursor: pointer; backdrop-filter: blur(10px);
         }
         .player-stage.stage-theater {
-            position: fixed; inset: 0; z-index: 99990; margin: 0;
+            position: fixed; inset: 0; z-index: 900; margin: 0;
             background: #05070e; display: flex; align-items: center; justify-content: center; padding: 0.4rem;
         }
         .player-stage.stage-theater .player-wrapper {
@@ -155,7 +155,7 @@
             width: 100vh; height: 100vw;
             transform: translate(-50%, -50%) rotate(90deg);
             transform-origin: center center;
-            z-index: 99999; margin: 0;
+            z-index: 950; margin: 0;
             background: #05070e; display: flex; align-items: center; justify-content: center;
         }
         .player-stage.stage-rotated .player-wrapper {
@@ -1219,9 +1219,19 @@
             document.getElementById('expandScreenBtn')?.classList.remove('active-pill');
         }
 
+        document.addEventListener('fullscreenchange', () => {
+            if (!document.fullscreenElement && (isTheaterView || isRotatedView)) {
+                isRotatedView = false;
+                isTheaterView = false;
+                const stage = document.getElementById('playerStage');
+                if (stage) stage.classList.remove('stage-rotated', 'stage-theater');
+                document.getElementById('rotateScreenBtn')?.classList.remove('active-pill');
+                document.getElementById('expandScreenBtn')?.classList.remove('active-pill');
+            }
+        });
+
         async function toggleSmartFullscreen() {
             const stage = document.getElementById('playerStage');
-            const mediaEl = document.getElementById('player');
             const tg = window.Telegram?.WebApp;
 
             if (isTheaterView || document.fullscreenElement) {
@@ -1229,35 +1239,34 @@
                 return;
             }
 
-            // Try Telegram Mini App 8.0+ fullscreen first if running inside Telegram
+            // Fill viewport with stage-theater (z-index: 900) BEFORE requesting fullscreen on
+            // document.documentElement so Monetag overlays appended to <body> stay ON TOP of video!
+            isRotatedView = false;
+            isTheaterView = true;
+            if (stage) {
+                stage.classList.remove('stage-rotated');
+                stage.classList.add('stage-theater');
+            }
+            document.getElementById('expandScreenBtn')?.classList.add('active-pill');
+
             if (hasTgWebApp && tg && typeof tg.requestFullscreen === 'function' && !tg.isFullscreen) {
                 try { tg.requestFullscreen(); } catch (_) {}
             }
 
-            // Try standard DOM Fullscreen on the stage container (not just raw video, so subs/rotate stay inside)
+            const rootEl = document.documentElement;
+            const reqFs = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen || rootEl.msRequestFullscreen;
             let nativeEntered = false;
-            if (stage) {
-                const reqFs = stage.requestFullscreen || stage.webkitRequestFullscreen || stage.msRequestFullscreen;
-                if (typeof reqFs === 'function') {
-                    try {
-                        await reqFs.call(stage);
-                        nativeEntered = Boolean(document.fullscreenElement);
-                    } catch (_) {
-                        nativeEntered = false;
-                    }
+            if (typeof reqFs === 'function') {
+                try {
+                    await reqFs.call(rootEl);
+                    nativeEntered = Boolean(document.fullscreenElement);
+                } catch (_) {
+                    nativeEntered = false;
                 }
-            }
-            if (!nativeEntered && isIOS && mediaEl && typeof mediaEl.webkitEnterFullscreen === 'function') {
-                try { mediaEl.webkitEnterFullscreen(); return; } catch (_) {}
             }
 
-            if (!nativeEntered) {
-                isTheaterView = true;
-                if (stage) stage.classList.add('stage-theater');
-                document.getElementById('expandScreenBtn')?.classList.add('active-pill');
-                if (hasTgWebApp && !isMobileDevice) {
-                    showToast('Use "Full Browser" if Telegram Desktop modal feels small');
-                }
+            if (!nativeEntered && hasTgWebApp && !isMobileDevice) {
+                showToast('Tap "Full Browser" if Telegram Desktop modal feels small');
             }
         }
 
@@ -1271,18 +1280,26 @@
                 return;
             }
 
-            // Try real hardware landscape orientation lock first on mobile browsers
+            // Keep document.documentElement as fullscreen root when locking hardware orientation
+            // so Monetag In-App ads remain visible above the fullscreen video.
             if (screen.orientation && typeof screen.orientation.lock === 'function') {
                 try {
-                    const reqFs = stage.requestFullscreen || stage.webkitRequestFullscreen;
+                    isTheaterView = true;
+                    stage.classList.remove('stage-rotated');
+                    stage.classList.add('stage-theater');
+                    const rootEl = document.documentElement;
+                    const reqFs = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
                     if (!document.fullscreenElement && typeof reqFs === 'function') {
-                        await reqFs.call(stage);
+                        await reqFs.call(rootEl);
                     }
                     await screen.orientation.lock('landscape');
+                    isRotatedView = true;
                     if (btn) btn.classList.add('active-pill');
                     return;
                 } catch (_) {
-                    // Telegram in-app WebView & iOS Safari deny orientation.lock -> fall through cleanly to CSS 90deg rotate
+                    stage.classList.remove('stage-theater');
+                    isTheaterView = false;
+                    // Telegram in-app WebView & iOS Safari deny orientation.lock -> CSS 90deg rotate fallback
                 }
             }
 
@@ -1449,11 +1466,9 @@
                 const fsBtn = document.querySelector('.plyr [data-plyr="fullscreen"]');
                 if (fsBtn) {
                     fsBtn.addEventListener('click', (ev) => {
-                        if (hasTgWebApp || !document.fullscreenEnabled) {
-                            ev.preventDefault();
-                            ev.stopPropagation();
-                            toggleSmartFullscreen();
-                        }
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        toggleSmartFullscreen();
                     }, true);
                 }
             } catch (e) {

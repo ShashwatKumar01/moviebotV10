@@ -134,11 +134,92 @@ def _build_stream_view() -> tuple[str, InlineKeyboardMarkup]:
     return text, kb
 
 
+def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
+    snap = runtime_config.get_snapshot()
+    ads_on = bool(snap.get("ads_enabled"))
+    admin_only = bool(snap.get("ads_admin_only"))
+    pop_on = runtime_config.is_popunder_enabled()
+    freq = runtime_config.get_ads_frequency()
+    timer_s = runtime_config.get_ads_timer_seconds()
+    timer_label = "Instant (0s — No Wait)" if timer_s <= 0 else f"{timer_s} seconds"
+    web_ads = bool(snap.get("web_ads_enabled"))
+    stream_mode, stream_short, _ = _stream_mode_meta()
+
+    freq_desc = {
+        "per_file": "Per File Link (Har file link gate se)",
+        "verify_12h": "12-Hour Verify Pass (12h mein 1 baar)",
+        "verify_24h": "24-Hour Verify Pass (24h mein 1 baar)",
+    }.get(freq, "Per File Link")
+
+    text = (
+        "💰 <b>Ads &amp; Mode Controls</b>\n\n"
+        f"• <b>Master Ads:</b> {'✅ ON' if ads_on else '❌ OFF (Sab ads band — Adsterra + Monetag)'}\n"
+        f"• <b>Audience:</b> {'🧪 Admin Test Only' if admin_only else '🌍 All Users (LIVE)'}\n"
+        f"• <b>Popunder (New Ad Tab):</b> {'🔥 ON' if pop_on else '❌ OFF (Sirf Banners)'}\n"
+        f"• <b>Web Stream/DL Ads:</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
+        f"• <b>Gate Mode:</b> {freq_desc}\n"
+        f"• <b>Gate Timer:</b> <code>{timer_label}</code>\n"
+        f"• <b>Stream Option:</b> {stream_short}"
+    )
+
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                f"Master Ads: {'✅ ON' if ads_on else '❌ OFF'}",
+                callback_data="adm:ads_toggle_master",
+            ),
+            InlineKeyboardButton(
+                f"Audience: {'🧪 Admin Test' if admin_only else '🌍 All Users'}",
+                callback_data="adm:ads_toggle_aud",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                f"🔥 Popunder: {'✅ ON' if pop_on else '❌ OFF'}",
+                callback_data="adm:ads_toggle_pop",
+            ),
+            InlineKeyboardButton(
+                f"Web Stream Ads: {'✅ ON' if web_ads else '❌ OFF'}",
+                callback_data="adm:ads_toggle_web",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                f"Mode: {freq.upper().replace('_', ' ')}",
+                callback_data="adm:ads_cycle_freq",
+            ),
+            InlineKeyboardButton("🔄 Reset Passes", callback_data="adm:ads_reset_passes"),
+        ],
+        _stream_mode_row("adm:ads_stream_set", stream_mode),
+        [
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 0 else ''}⚡ 0s", callback_data="adm:ads_set_t:0"),
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 4 else ''}⚡ 4s", callback_data="adm:ads_set_t:4"),
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 8 else ''}⚡ 8s", callback_data="adm:ads_set_t:8"),
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 10 else ''}⚡ 10s", callback_data="adm:ads_set_t:10"),
+        ],
+        [
+            InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home"),
+        ],
+    ])
+    return text, kb
+
+
 def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
+    snap = runtime_config.get_snapshot()
     pri_list, pri_ovr = _get_effective_channels("primary")
     sec_list, sec_ovr = _get_effective_channels("secondary")
     _, stream_short, _ = _stream_mode_meta()
     fsub_admins = "✅ Checked" if runtime_config.get_force_sub_check_admins(True) else "⏭ Bypassed"
+
+    ads_on = bool(snap.get("ads_enabled"))
+    admin_only = bool(snap.get("ads_admin_only"))
+    pop_on = runtime_config.is_popunder_enabled()
+    if not ads_on:
+        ads_status = "❌ OFF (Sab Ads Band)"
+    elif admin_only:
+        ads_status = "🧪 ON — Admin Test Only"
+    else:
+        ads_status = "🌍 ON — All Users LIVE"
 
     pri_tag = "Live DB" if pri_ovr else "Env"
     sec_tag = "Live DB" if sec_ovr else "Env"
@@ -148,6 +229,9 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
         f"📢 <b>Primary Force-Sub:</b> <code>{len(pri_list)}</code> ch ({pri_tag})\n"
         f"📢 <b>Secondary Force-Sub:</b> <code>{len(sec_list)}</code> ch ({sec_tag})\n"
         f"👮 <b>Force-Sub on Admins:</b> {fsub_admins}\n\n"
+        f"💰 <b>Ads Status:</b> {ads_status}\n"
+        f"🔥 <b>Popunder:</b> {'✅ ON' if pop_on else '❌ OFF'} | "
+        f"⏱ <b>Timer:</b> <code>{runtime_config.get_ads_timer_seconds()}s</code>\n"
         f"📺 <b>Stream Player:</b> {stream_short}"
     )
 
@@ -157,11 +241,14 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton("📢 Secondary Force-Sub", callback_data="adm:fsub:secondary"),
         ],
         [
+            InlineKeyboardButton("💰 Ads & Mode Controls", callback_data="adm:ads"),
             InlineKeyboardButton(f"📺 Stream: {stream_short}", callback_data="adm:stream"),
-            InlineKeyboardButton("📊 Live Bot Stats", callback_data="adm:stats"),
         ],
         [
+            InlineKeyboardButton("📊 Live Bot Stats", callback_data="adm:stats"),
             InlineKeyboardButton("🔄 Refresh", callback_data="adm:home"),
+        ],
+        [
             InlineKeyboardButton("🗑 Close", callback_data="adm:close"),
         ],
     ])
@@ -475,13 +562,76 @@ async def handle_admin_callback(
         await _edit_or_send(query, text, kb)
         return
 
+    if data == "adm:ads":
+        await query.answer()
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_toggle_master":
+        curr = runtime_config.is_ads_enabled()
+        await runtime_config.update_runtime_config({"ads_enabled": not curr})
+        await query.answer(f"Master Ads: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_toggle_aud":
+        curr = runtime_config.is_ads_admin_only()
+        await runtime_config.update_runtime_config({"ads_admin_only": not curr})
+        await query.answer("Audience: Admin Test 🧪" if not curr else "Audience: All Users LIVE 🌍")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_toggle_pop":
+        curr = runtime_config.is_popunder_enabled()
+        await runtime_config.update_runtime_config({"popunder_enabled": not curr})
+        await query.answer(f"Popunder: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_toggle_web":
+        curr = runtime_config.is_web_ads_enabled()
+        await runtime_config.update_runtime_config({"web_ads_enabled": not curr})
+        await query.answer(f"Web Stream Ads: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_cycle_freq":
+        order = ["per_file", "verify_12h", "verify_24h"]
+        curr = runtime_config.get_ads_frequency()
+        nxt = order[(order.index(curr) + 1) % len(order)] if curr in order else "per_file"
+        await runtime_config.update_runtime_config({"ads_frequency": nxt})
+        await query.answer(f"Mode: {nxt}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_reset_passes":
+        await runtime_config.clear_all_verify_passes()
+        await query.answer("All 12h/24h verify passes cleared ✅", show_alert=True)
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:ads_set_t:"):
+        new_val = max(0, min(30, int(data.split(":")[-1])))
+        await runtime_config.update_runtime_config({"ads_timer_seconds": new_val})
+        await query.answer("Timer: 0s (Instant)" if new_val == 0 else f"Timer: {new_val}s")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
     if data == "adm:stream":
         await query.answer()
         text, kb = _build_stream_view()
         await _edit_or_send(query, text, kb)
         return
 
-    if data.startswith("adm:stream_set:"):
+    if data.startswith(("adm:stream_set:", "adm:ads_stream_set:")):
         raw_mode = data.split(":")[-1].strip().lower()
         mode = raw_mode if raw_mode in ("webapp", "external", "both") else "both"
         await runtime_config.update_runtime_config({
@@ -490,7 +640,10 @@ async def handle_admin_callback(
         })
         _, short_label, _ = _stream_mode_meta(mode)
         await query.answer(f"Stream Option: {short_label}")
-        text, kb = _build_stream_view()
+        if data.startswith("adm:ads_stream_set:"):
+            text, kb = _build_ads_view()
+        else:
+            text, kb = _build_stream_view()
         await _edit_or_send(query, text, kb)
         return
 
