@@ -102,6 +102,49 @@ def _format_slot_badge(val: str) -> str:
     return f"✅ ({len(val)}ch)" if val else "❌ Empty"
 
 
+def _stream_mode_meta(mode: str | None = None) -> tuple[str, str, str]:
+    m = (mode or runtime_config.get_stream_player_mode()).lower()
+    if m == "webapp":
+        return "webapp", "📱 WebApp Only", "Sirf Telegram Mini App (WebApp) stream button dikhega"
+    if m == "external":
+        return "external", "🌐 External Only", "Sirf External Browser stream button dikhega"
+    return "both", "📱🌐 Both", "Mini App + External Browser dono buttons dikhenge"
+
+
+def _stream_mode_row(callback_prefix: str, current_mode: str) -> list[InlineKeyboardButton]:
+    opts = [
+        ("webapp", "📱 WebApp Only"),
+        ("external", "🌐 External Only"),
+        ("both", "📱🌐 Both"),
+    ]
+    return [
+        InlineKeyboardButton(
+            f"✅ {label}" if current_mode == val else label,
+            callback_data=f"{callback_prefix}:{val}",
+        )
+        for val, label in opts
+    ]
+
+
+def _build_stream_view() -> tuple[str, InlineKeyboardMarkup]:
+    mode, short_label, desc = _stream_mode_meta()
+    m_zone = runtime_config.get_monetag_zone_id()
+    text = (
+        "📺 <b>Stream Player Display Mode</b>\n\n"
+        f"• <b>Active Option:</b> {short_label}\n"
+        f"• <b>Behavior:</b> <i>{desc}</i>\n"
+        f"• <b>Mini App Monetag Zone:</b> <code>{_html.escape(m_zone or 'Not Set')}</code>\n\n"
+        "<i>Neeche se simple option chunein — jab bhi bot movie file ya Stream Post bhejega, "
+        "user ko sirf chune hue button(s) hi dikhenge:</i>"
+    )
+    kb = InlineKeyboardMarkup([
+        _stream_mode_row("adm:stream_set", mode),
+        [InlineKeyboardButton("💰 Open Ads & Mode Controls", callback_data="adm:ads")],
+        [InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home")],
+    ])
+    return text, kb
+
+
 def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
     snap = runtime_config.get_snapshot()
     snippets = runtime_config.get_ad_snippets()
@@ -127,6 +170,7 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
     timer_s = runtime_config.get_ads_timer_seconds()
     gate_url = runtime_config.get_gate_base_url() or "Not Set (Fallback Env)"
     web_ads = "✅ ON" if snap.get("web_ads_enabled") else "❌ OFF"
+    _, stream_short, _ = _stream_mode_meta()
     fsub_admins = "✅ Checked" if runtime_config.get_force_sub_check_admins(True) else "⏭ Bypassed"
 
     pri_tag = "Live DB" if pri_ovr else "Env"
@@ -139,7 +183,7 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
         f"👮 <b>Force-Sub on Admins:</b> {fsub_admins}\n\n"
         f"💰 <b>Ads Status:</b> {ads_status}\n"
         f"🔁 <b>Gate Mode:</b> {freq_label} | ⏱ <b>Timer:</b> <code>{timer_s}s</code>\n"
-        f"📺 <b>Web Stream/DL Ads:</b> {web_ads}\n"
+        f"📺 <b>Stream Player:</b> {stream_short} | <b>Web Ads:</b> {web_ads}\n"
         f"🌐 <b>Gate Domain:</b> <code>{_html.escape(gate_url)}</code>\n\n"
         f"🧩 <b>Ad Slots:</b> Head {_format_slot_badge(snippets['ad_head_script'])} • "
         f"Social {_format_slot_badge(snippets['ad_social_script'])}\n"
@@ -159,7 +203,10 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton("🌐 Domain & Ad Codes", callback_data="adm:codes"),
         ],
         [
+            InlineKeyboardButton(f"📺 Stream: {stream_short}", callback_data="adm:stream"),
             InlineKeyboardButton("🧪 Test 1-Page Gate", callback_data="adm:test"),
+        ],
+        [
             InlineKeyboardButton("📊 Live Bot Stats", callback_data="adm:stats"),
         ],
         [
@@ -223,7 +270,7 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
     timer_s = runtime_config.get_ads_timer_seconds()
     timer_label = "Instant (0s — No Wait)" if timer_s <= 0 else f"{timer_s} seconds"
     web_ads = bool(snap.get("web_ads_enabled"))
-    miniapp_on = runtime_config.is_miniapp_player_enabled()
+    stream_mode, stream_short, stream_desc = _stream_mode_meta()
     monetag_zone = runtime_config.get_monetag_zone_id()
 
     freq_desc = {
@@ -239,8 +286,8 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
         f"• <b>Frequency:</b> {freq_desc}\n"
         f"• <b>1-Page Countdown Timer:</b> <code>{timer_label}</code>\n"
         f"• <b>Web Stream & Download Ads (req/dl):</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
-        f"• <b>Mini App WebApp Player:</b> {'✅ ON' if miniapp_on else '❌ OFF'} "
-        f"(Monetag Zone: <code>{_html.escape(monetag_zone or 'Not Set')}</code>)\n\n"
+        f"• <b>Stream Buttons:</b> {stream_short} — <i>{stream_desc}</i>\n"
+        f"• <b>Mini App Monetag Zone:</b> <code>{_html.escape(monetag_zone or 'Not Set')}</code>\n\n"
         "<i>Recommended flow: Pehle 'Admin Test Only' mein go.onlinemp4.com par ads test karein, "
         "sab ok lage tab 'All Users (LIVE)' switch karein.</i>"
     )
@@ -266,12 +313,7 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
                 callback_data="adm:ads_toggle_web",
             ),
         ],
-        [
-            InlineKeyboardButton(
-                f"📱 Mini App Player: {'✅ ON' if miniapp_on else '❌ OFF'}",
-                callback_data="adm:ads_toggle_miniapp",
-            ),
-        ],
+        _stream_mode_row("adm:ads_stream_set", stream_mode),
         [
             InlineKeyboardButton("➖ -2s", callback_data="adm:ads_timer:-2"),
             InlineKeyboardButton(f"⏱ {timer_s}s" if timer_s > 0 else "⏱ 0s (Instant)", callback_data="adm:noop"),
@@ -466,7 +508,12 @@ async def _build_test_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
 
 
 async def _edit_or_send(target: Message | CallbackQuery, text: str, kb: InlineKeyboardMarkup) -> None:
-    if isinstance(target, CallbackQuery):
+    is_cb = (
+        isinstance(target, CallbackQuery)
+        if isinstance(CallbackQuery, type)
+        else (hasattr(target, "message") and hasattr(target, "data"))
+    )
+    if is_cb:
         try:
             await target.message.edit_text(
                 text,
@@ -708,10 +755,38 @@ async def handle_admin_callback(
         await _edit_or_send(query, text, kb)
         return
 
+    if data == "adm:stream":
+        await query.answer()
+        text, kb = _build_stream_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith(("adm:stream_set:", "adm:ads_stream_set:")):
+        raw_mode = data.split(":")[-1].strip().lower()
+        mode = raw_mode if raw_mode in ("webapp", "external", "both") else "both"
+        await runtime_config.update_runtime_config({
+            "stream_player_mode": mode,
+            "miniapp_player_enabled": mode in ("webapp", "both"),
+        })
+        _, short_label, _ = _stream_mode_meta(mode)
+        await query.answer(f"Stream Option: {short_label}")
+        if data.startswith("adm:ads_stream_set:"):
+            text, kb = _build_ads_view()
+        else:
+            text, kb = _build_stream_view()
+        await _edit_or_send(query, text, kb)
+        return
+
     if data == "adm:ads_toggle_miniapp":
-        curr = runtime_config.is_miniapp_player_enabled()
-        await runtime_config.update_runtime_config({"miniapp_player_enabled": not curr})
-        await query.answer(f"Mini App Player: {'ON ✅' if not curr else 'OFF ❌'}")
+        order = ["both", "webapp", "external"]
+        curr = runtime_config.get_stream_player_mode()
+        nxt = order[(order.index(curr) + 1) % len(order)] if curr in order else "both"
+        await runtime_config.update_runtime_config({
+            "stream_player_mode": nxt,
+            "miniapp_player_enabled": nxt in ("webapp", "both"),
+        })
+        _, short_label, _ = _stream_mode_meta(nxt)
+        await query.answer(f"Stream Option: {short_label}")
         text, kb = _build_ads_view()
         await _edit_or_send(query, text, kb)
         return

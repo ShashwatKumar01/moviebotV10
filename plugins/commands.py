@@ -14,7 +14,7 @@ from database.connections_mdb import active_connection
 import pytz
 import datetime
 from utils import get_seconds, get_tutorial, get_shortlink
-from util import ad_gate, runtime_config
+from util import ad_gate, runtime_config, stream_helper
 from database.users_chats_db import db 
 from pyrogram.errors.exceptions.bad_request_400 import MessageTooLong
 import re
@@ -23,6 +23,23 @@ import base64
 logger = logging.getLogger(__name__)
 
 BATCH_FILES = {}
+
+
+def _schedule_single_file_cleanup(lazy_file, warn_msg, file_id: str) -> None:
+    btnl = [[InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')]]
+
+    async def _auto_cleanup():
+        await asyncio.sleep(stream_helper.FILE_AUTO_DELETE_SECONDS)
+        try:
+            await lazy_file.delete()
+            await warn_msg.edit_text(
+                "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",
+                reply_markup=InlineKeyboardMarkup(btnl),
+            )
+        except Exception:
+            pass
+
+    stream_helper.schedule_background_task(_auto_cleanup())
 
 
 async def _send_single_media_to_user(client, user_id: int, file_id: str, protect: bool = False):
@@ -42,29 +59,27 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
         reply_markup=keyboard,
         protect_content=protect,
     )
-    btnl = [[InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')]]
     lzzz = await client.send_message(
         chat_id=user_id,
         text="<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
     )
+    _schedule_single_file_cleanup(lazy_file, lzzz, file_id)
 
-    async def _auto_cleanup():
-        await asyncio.sleep(900)
-        try:
-            await lazy_file.delete()
-            await lzzz.edit_text(
-                "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",
-                reply_markup=InlineKeyboardMarkup(btnl),
-            )
-        except Exception:
-            pass
-
-    asyncio.create_task(_auto_cleanup())
+    await stream_helper.send_stream_post_for_file(
+        client,
+        user_id,
+        file_id,
+        requester_user_id=user_id,
+        file_name=title,
+        file_size=files.file_size,
+        allow_webapp=True,
+    )
     return True
 
 
 async def _send_all_files_to_user(client, user_id: int, files, protect: bool = False):
     filesarr = []
+    sent_stream_items = []
     for file in files:
         fid = file.file_id
         files_ = await get_file_details(fid)
@@ -85,6 +100,11 @@ async def _send_all_files_to_user(client, user_id: int, files, protect: bool = F
             ]),
         )
         filesarr.append(msg)
+        sent_stream_items.append({
+            "file_id": fid,
+            "file_name": files1.file_name,
+            "file_size": files1.file_size,
+        })
     k = await client.send_message(
         chat_id=user_id,
         text="<b>❗️ <u>ɪᴍᴘᴏʀᴛᴀɴᴛ</u> ❗️</b>\n\n<b>ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>10 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
@@ -102,7 +122,16 @@ async def _send_all_files_to_user(client, user_id: int, files, protect: bool = F
         except Exception:
             pass
 
-    asyncio.create_task(_auto_cleanup_all())
+    stream_helper.schedule_background_task(_auto_cleanup_all())
+
+    if sent_stream_items:
+        await stream_helper.send_stream_post_for_files(
+            client,
+            user_id,
+            sent_stream_items,
+            requester_user_id=user_id,
+            allow_webapp=True,
+        )
 
 
 async def _deliver_batch(client, message_or_query, user_id: int, batch_id: str):
@@ -460,8 +489,10 @@ async def start(client, message):
 
     files_ = await get_file_details(file_id)
     if not files_:
-        pre, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
         try:
+            pre, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
+            if await _send_single_media_to_user(client, user_id, file_id, protect=(pre in ('filep', 'filesp'))):
+                return
             button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
             keyboard = InlineKeyboardMarkup([[button]])
             msg = await client.send_cached_media(
@@ -476,16 +507,19 @@ async def start(client, message):
             size = get_size(file.file_size)
             f_caption = format_file_caption(title, size, getattr(msg, 'caption', None))
             await msg.edit_caption(f_caption)
-            btnll = [[InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')]]
             lost = await client.send_message(
                 chat_id=message.from_user.id,
                 text="<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
             )
-            await asyncio.sleep(900)
-            await msg.delete()
-            await lost.edit_text(
-                "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",
-                reply_markup=InlineKeyboardMarkup(btnll),
+            _schedule_single_file_cleanup(msg, lost, file_id)
+            await stream_helper.send_stream_post_for_file(
+                client,
+                user_id,
+                file_id,
+                requester_user_id=user_id,
+                file_name=title,
+                file_size=getattr(file, "file_size", 0),
+                allow_webapp=True,
             )
             return
         except Exception:

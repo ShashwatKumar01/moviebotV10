@@ -107,23 +107,6 @@
         }
         .plyr--video { border-radius: 18px; max-height: 75vh; }
 
-        /* Mini App Monetag Sponsor Start Overlay */
-        .miniapp-gate-overlay {
-            position: absolute; inset: 0; z-index: 25;
-            background: radial-gradient(circle at center, rgba(15, 23, 42, 0.86) 0%, rgba(7, 10, 18, 0.95) 100%);
-            backdrop-filter: blur(8px);
-            display: none; flex-direction: column; align-items: center; justify-content: center;
-            text-align: center; padding: 1.25rem; gap: 0.75rem;
-        }
-        .miniapp-gate-overlay.visible { display: flex; }
-        .miniapp-play-btn {
-            display: inline-flex; align-items: center; gap: 0.65rem;
-            padding: 0.88rem 1.65rem; border-radius: 999px; border: none; cursor: pointer;
-            background: var(--primary-gradient); color: #fff; font-weight: 800; font-size: 0.98rem;
-            box-shadow: 0 10px 30px rgba(59, 130, 246, 0.45);
-        }
-        .miniapp-gate-sub { font-size: 0.78rem; color: var(--text-muted); max-width: 300px; }
-
         /* AAC Compat Seek Controls */
         .plyr--compat-active .plyr__controls .plyr__controls__item:first-child { margin-right: 0 !important; }
         .plyr--compat-active .plyr__progress__container,
@@ -376,14 +359,6 @@
                     <source src="{{SRC}}" {{TYPE_ATTR}}>
                     Your browser does not support media playback.
                 </tag>
-
-                <div id="miniAppOverlay" class="miniapp-gate-overlay">
-                    <button type="button" id="miniAppPlayBtn" class="miniapp-play-btn" onclick="startMiniAppPlayback()">
-                        <i class="fa-solid fa-play"></i>
-                        <span>Watch Stream in Mini App</span>
-                    </button>
-                    <p class="miniapp-gate-sub" id="miniAppSub">Fast direct stream inside Telegram • A brief sponsor prompt may appear once.</p>
-                </div>
             </div>
 
             <div class="ad-frame" id="topAdFrame">
@@ -540,7 +515,7 @@
         let isDraggingCompat = false;
         let compatUiMounted = false;
         let plyrInstance = null;
-        let miniAppUnlocked = false;
+        let monetagInAppInitialized = false;
 
         function toggleMorePlayers() {
             const drawer = document.getElementById('morePlayersDrawer');
@@ -606,43 +581,31 @@
             });
         }
 
-        function startMiniAppPlayback() {
-            if (miniAppUnlocked) return;
-            const btn = document.getElementById('miniAppPlayBtn');
-            const overlay = document.getElementById('miniAppOverlay');
-            const mediaEl = document.getElementById('player');
-            const sdkFn = monetagSdkFn && typeof window[monetagSdkFn] === 'function' ? window[monetagSdkFn] : null;
-
-            const finishStart = () => {
-                if (miniAppUnlocked) return;
-                miniAppUnlocked = true;
-                if (overlay) overlay.classList.remove('visible');
-                if (mediaEl) {
-                    mediaEl.play().catch(() => {});
-                }
-            };
-
+        function initMonetagInAppInterstitial(attempt = 0) {
+            if (monetagInAppInitialized || !isMiniApp || !monetagSdkFn) return;
+            const sdkFn = typeof window[monetagSdkFn] === 'function' ? window[monetagSdkFn] : null;
             if (!sdkFn) {
-                finishStart();
+                if (attempt < 20) {
+                    setTimeout(() => initMonetagInAppInterstitial(attempt + 1), 300);
+                }
                 return;
             }
-
-            if (btn) {
-                btn.disabled = true;
-                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Loading Stream...</span>';
-            }
-            const safetyTimer = setTimeout(finishStart, 6500);
+            monetagInAppInitialized = true;
             try {
-                Promise.resolve(sdkFn()).then(() => {
-                    clearTimeout(safetyTimer);
-                    finishStart();
-                }).catch(() => {
-                    clearTimeout(safetyTimer);
-                    finishStart();
+                Promise.resolve(sdkFn({
+                    type: 'inApp',
+                    inAppSettings: {
+                        frequency: 1,      // Max 1 ad per capping window
+                        capping: 0.25,     // 0.25 hours = 15-minute capping window
+                        interval: 900,     // 900s (15 min) cooldown between consecutive ads
+                        timeout: 15,       // Wait 15s after video opens before first ad
+                        everyPage: false   // Keep 15-min cap across video switches
+                    }
+                })).catch((err) => {
+                    console.debug('Monetag In-App init skipped:', err);
                 });
-            } catch (_) {
-                clearTimeout(safetyTimer);
-                finishStart();
+            } catch (err) {
+                console.debug('Monetag In-App error:', err);
             }
         }
 
@@ -840,10 +803,7 @@
             if (isMiniApp) {
                 const nav = document.getElementById('streamNavbar');
                 if (nav && hasTgWebApp) nav.style.display = 'none';
-                if (monetagSdkFn) {
-                    const ov = document.getElementById('miniAppOverlay');
-                    if (ov) ov.classList.add('visible');
-                }
+                initMonetagInAppInterstitial();
             }
 
             routeResponsiveAdSlots();

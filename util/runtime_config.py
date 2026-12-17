@@ -27,7 +27,8 @@ _DEFAULT_STATE: dict[str, Any] = {
     "ads_frequency": "per_file",      # "per_file" | "verify_12h" | "verify_24h"
     "ads_timer_seconds": 0,           # 0 = instant link (no wait); 1..30 = countdown seconds
     "web_ads_enabled": True,          # Ad slots on req.html / dl.html
-    "miniapp_player_enabled": True,   # Telegram Mini App WebApp player button in Secondary Bot
+    "miniapp_player_enabled": True,   # Legacy mirror of stream_player_mode ("webapp" / "both")
+    "stream_player_mode": "both",     # "webapp" (Mini App only) | "external" (Browser only) | "both"
     "monetag_zone_id": "",            # Monetag Telegram Mini App zone id (e.g. "12508981")
     "monetag_sdk_fn": "",             # Monetag SDK callback (e.g. "show_12508981")
     "gate_base_url": "",              # e.g. "https://go.onlinemp4.com" (blank = fallback env/request)
@@ -75,6 +76,10 @@ def _init_env_defaults() -> None:
     gate_url = (os.getenv("GATE_BASE_URL") or "").strip()
     if gate_url:
         _STATE["gate_base_url"] = gate_url.rstrip("/")
+    spm = (os.getenv("STREAM_PLAYER_MODE") or "").strip().lower()
+    if spm in ("webapp", "external", "both"):
+        _STATE["stream_player_mode"] = spm
+        _STATE["miniapp_player_enabled"] = spm in ("webapp", "both")
     mz = (os.getenv("MONETAG_ZONE_ID") or "").strip()
     if mz:
         _STATE["monetag_zone_id"] = mz
@@ -133,9 +138,26 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
         val = doc[key]
         if key in ("primary_auth_channels", "secondary_auth_channels"):
             _STATE[key] = _clean_channel_list(val)
-        elif key in ("ads_enabled", "ads_admin_only", "web_ads_enabled", "miniapp_player_enabled"):
+        elif key in ("ads_enabled", "ads_admin_only", "web_ads_enabled"):
             if val is not None:
                 _STATE[key] = bool(val)
+        elif key == "miniapp_player_enabled":
+            if val is not None:
+                enabled = bool(val)
+                _STATE[key] = enabled
+                if "stream_player_mode" not in doc:
+                    if enabled and _STATE.get("stream_player_mode") == "external":
+                        _STATE["stream_player_mode"] = "both"
+                    elif not enabled:
+                        _STATE["stream_player_mode"] = "external"
+        elif key == "stream_player_mode":
+            mode = str(val or "").strip().lower()
+            if mode in ("webapp", "external", "both"):
+                _STATE[key] = mode
+                _STATE["miniapp_player_enabled"] = mode in ("webapp", "both")
+            else:
+                _STATE[key] = default_val
+                _STATE["miniapp_player_enabled"] = default_val in ("webapp", "both")
         elif key == "force_sub_check_admins":
             _STATE[key] = None if val is None else bool(val)
         elif key == "ads_frequency":
@@ -294,8 +316,18 @@ def is_web_ads_enabled() -> bool:
     return bool(_STATE.get("web_ads_enabled", True))
 
 
+def get_stream_player_mode() -> str:
+    """Return which stream buttons users see: 'webapp', 'external', or 'both'."""
+    mode = str(_STATE.get("stream_player_mode") or "").strip().lower()
+    if mode in ("webapp", "external", "both"):
+        if mode == "both" and not bool(_STATE.get("miniapp_player_enabled", True)):
+            return "external"
+        return mode
+    return "both" if bool(_STATE.get("miniapp_player_enabled", True)) else "external"
+
+
 def is_miniapp_player_enabled() -> bool:
-    return bool(_STATE.get("miniapp_player_enabled", True))
+    return get_stream_player_mode() in ("webapp", "both")
 
 
 def get_monetag_zone_id() -> str:

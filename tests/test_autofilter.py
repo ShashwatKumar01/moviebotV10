@@ -33,6 +33,18 @@ mock_types.InlineKeyboardButton = MockButton
 mock_types.InlineKeyboardMarkup = MockMarkup
 mock_types.WebAppInfo = MockWebAppInfo
 
+
+class MockCallbackQuery:
+    pass
+
+
+class MockMessage:
+    pass
+
+
+mock_types.CallbackQuery = MockCallbackQuery
+mock_types.Message = MockMessage
+
 class MockRPCError(Exception):
     pass
 
@@ -1468,7 +1480,7 @@ class TestAutoFilterCore(unittest.TestCase):
             }))
             adp_tok = ad_gate.create_stream_ad_token(42)
 
-            # 1. Mini App mode (?webapp=1 + adp) injects Monetag SDK and keeps web popunder out
+            # 1. Mini App mode (?webapp=1 + adp) injects Monetag SDK (15m In-App Interstitial) and keeps web popunder out
             req_wa = SimpleNamespace(
                 headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
                 rel_url=SimpleNamespace(query={"adp": adp_tok, "webapp": "1"}),
@@ -1476,6 +1488,12 @@ class TestAutoFilterCore(unittest.TestCase):
             html_wa = run_sync(render_page(42, "abc123", request=req_wa))
             self.assertIn("data-zone='12508981'", html_wa)
             self.assertIn('"show_12508981"', html_wa)
+            self.assertIn("type: 'inApp'", html_wa)
+            self.assertIn("capping: 0.25", html_wa)
+            self.assertIn("interval: 900", html_wa)
+            self.assertIn("frequency: 1", html_wa)
+            self.assertIn("everyPage: false", html_wa)
+            self.assertNotIn("miniAppOverlay", html_wa)
             self.assertNotIn("<script>pop()</script>", html_wa)
 
             # 2. Browser mode (no webapp) injects Adsterra web tags and omits Monetag Mini App SDK
@@ -1496,6 +1514,130 @@ class TestAutoFilterCore(unittest.TestCase):
             html_usr = run_sync(render_page(42, "abc123", request=req_usr))
             self.assertNotIn("data-zone='12508981'", html_usr)
             self.assertNotIn("<script>pop()</script>", html_usr)
+        runtime_config.reset_runtime_state_for_tests()
+
+    def test_stream_player_modes_admin_and_6h_stream_post(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from util import admin_panel, runtime_config, stream_helper
+
+        runtime_config.reset_runtime_state_for_tests()
+
+        async def _exercise():
+            with patch.object(runtime_config, "get_runtime_db", return_value=None):
+                client = MagicMock()
+                query = MockCallbackQuery()
+                query.from_user = SimpleNamespace(id=555)
+                query.answer = AsyncMock()
+                query.message = MagicMock()
+                query.message.edit_text = AsyncMock()
+
+                # Open /admin Stream Mode picker and toggle webapp -> external -> both
+                query.data = "adm:stream"
+                await admin_panel.handle_admin_callback(client, query, extra_admins={555})
+                self.assertIn("Stream Player Display Mode", query.message.edit_text.call_args.args[0])
+
+                query.data = "adm:stream_set:webapp"
+                await admin_panel.handle_admin_callback(client, query, extra_admins={555})
+                self.assertEqual(runtime_config.get_stream_player_mode(), "webapp")
+                self.assertTrue(runtime_config.is_miniapp_player_enabled())
+
+                query.data = "adm:ads_stream_set:external"
+                await admin_panel.handle_admin_callback(client, query, extra_admins={555})
+                self.assertEqual(runtime_config.get_stream_player_mode(), "external")
+                self.assertFalse(runtime_config.is_miniapp_player_enabled())
+
+                query.data = "adm:stream_set:both"
+                await admin_panel.handle_admin_callback(client, query, extra_admins={555})
+                self.assertEqual(runtime_config.get_stream_player_mode(), "both")
+
+                # Verify markup builder obeys all 3 modes
+                b_url = "https://go.onlinemp4.com/watch/10/Test.mkv?hash=abc123"
+                m_url = f"{b_url}&webapp=1"
+
+                mk_web = stream_helper.build_stream_post_markup(b_url, m_url, mode="webapp", allow_webapp=True)
+                self.assertEqual(len(mk_web.inline_keyboard), 1)
+                self.assertEqual(mk_web.inline_keyboard[0][0].web_app.url, m_url)
+
+                mk_ext = stream_helper.build_stream_post_markup(b_url, m_url, mode="external", allow_webapp=True)
+                self.assertEqual(len(mk_ext.inline_keyboard), 1)
+                self.assertIsNone(mk_ext.inline_keyboard[0][0].web_app)
+                self.assertEqual(mk_ext.inline_keyboard[0][0].url, b_url)
+
+                mk_both = stream_helper.build_stream_post_markup(b_url, m_url, mode="both", allow_webapp=True)
+                self.assertEqual(mk_both.inline_keyboard[0][0].web_app.url, m_url)
+                self.assertEqual(mk_both.inline_keyboard[1][0].url, b_url)
+
+                mk_grp = stream_helper.build_stream_post_markup(b_url, m_url, mode="webapp", allow_webapp=False)
+                self.assertIsNone(mk_grp.inline_keyboard[0][0].web_app)
+                self.assertEqual(mk_grp.inline_keyboard[0][0].url, b_url)
+
+                # Verify 6-hour auto-delete scheduling for single & Send All stream posts
+                await runtime_config.update_runtime_config({
+                    "gate_base_url": "https://go.onlinemp4.com",
+                    "stream_player_mode": "webapp",
+                    "ads_enabled": True,
+                    "ads_admin_only": True,
+                })
+                fake_doc = SimpleNamespace(file_unique_id="abc123xyz", file_name="Test.Movie.mkv", file_size=1234567)
+                fake_log_msg = SimpleNamespace(id=777, document=fake_doc)
+                bot_client = MagicMock()
+                bot_client.send_cached_media = AsyncMock(return_value=fake_log_msg)
+                sent_stream_msg = MagicMock()
+                sent_stream_msg.delete = AsyncMock()
+                bot_client.send_message = AsyncMock(return_value=sent_stream_msg)
+
+                scheduled_delays = []
+                with patch.object(
+                    stream_helper,
+                    "schedule_message_auto_delete",
+                    side_effect=lambda msg, delay_seconds=0: scheduled_delays.append((msg, delay_seconds)),
+                ):
+                    out_msg = await stream_helper.send_stream_post_for_file(
+                        bot_client,
+                        555,
+                        "FILE_ID_1",
+                        requester_user_id=555,
+                        file_name="Test.Movie.mkv",
+                        file_size=1234567,
+                        log_channel=-1001234567,
+                        base_url="https://go.onlinemp4.com/",
+                        bot_username="iMoviesMagic_Bot",
+                        admin_ids={555},
+                    )
+                    self.assertIs(out_msg, sent_stream_msg)
+                    self.assertEqual(len(scheduled_delays), 1)
+                    self.assertEqual(scheduled_delays[0][1], 21600)
+                    msg_text = bot_client.send_message.call_args.kwargs["text"]
+                    msg_kb = bot_client.send_message.call_args.kwargs["reply_markup"]
+                    self.assertIn("6 hours", msg_text)
+                    self.assertIn("&adp=", msg_kb.inline_keyboard[0][0].web_app.url)
+                    self.assertTrue(msg_kb.inline_keyboard[0][0].web_app.url.endswith("&webapp=1"))
+
+                    # Multi-file consolidation (Send All -> 1 Stream Post, 6h delete)
+                    scheduled_delays.clear()
+                    bot_client.send_message.reset_mock()
+                    multi_msgs = await stream_helper.send_stream_post_for_files(
+                        bot_client,
+                        202,
+                        [
+                            {"file_id": "F1", "file_name": "Movie.480p.mkv", "file_size": 500000},
+                            {"file_id": "F2", "file_name": "Movie.720p.mkv", "file_size": 900000},
+                        ],
+                        requester_user_id=202,
+                        log_channel=-1001234567,
+                        base_url="https://go.onlinemp4.com/",
+                        bot_username="iMoviesMagic_Bot",
+                        admin_ids={555},
+                    )
+                    self.assertEqual(len(multi_msgs), 1)
+                    self.assertEqual(scheduled_delays[0][1], 21600)
+                    bulk_kb = bot_client.send_message.call_args.kwargs["reply_markup"]
+                    self.assertEqual(len(bulk_kb.inline_keyboard), 2)
+                    self.assertNotIn("&adp=", bulk_kb.inline_keyboard[0][0].web_app.url)
+
+        asyncio.run(_exercise())
         runtime_config.reset_runtime_state_for_tests()
 
 

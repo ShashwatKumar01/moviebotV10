@@ -22,7 +22,7 @@ from Script import script
 from database.connections_mdb import active_connection, all_connections, delete_connection, if_active, make_active, \
     make_inactive
 from info import *
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, ForceReply, WebAppInfo
+from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, ForceReply
 from pyrogram import Client, filters, enums
 from pyrogram.errors import FloodWait, UserIsBlocked, MessageNotModified, PeerIdInvalid
 from utils import get_size, is_subscribed, has_auth_channels, get_poster, search_gagala, temp, get_settings, save_group_settings, sanitize_caption, format_file_caption
@@ -37,7 +37,7 @@ import humanize
 from PIL import Image
 import time
 from utils import get_shortlink
-from util import ad_gate, runtime_config
+from util import ad_gate, runtime_config, stream_helper
 from database.filters_mdb import (
     del_all,
     find_filter,
@@ -276,8 +276,6 @@ async def _apply_secondary_filter(client: Client, query: CallbackQuery, mode: st
 from plugins.settings.settings import OpenSettings
 from plugins.dl_button import ddl_call_back
 from plugins.yt_lazy_dl_btn import youtube_dl_call_back
-from urllib.parse import quote_plus
-from util.file_properties import get_name, get_hash, get_media_file_size
 import logging
 logger = logging.getLogger(__name__)
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
@@ -962,25 +960,16 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 await query.answer(url=f"https://t.me/{temp.U_NAME}?start={ident}_{file_id}")
                 return
             else:
-                # Create the inline keyboard button with callback_data
-                button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
-                # Create the inline keyboard markup with the button
-                keyboard = InlineKeyboardMarkup([[button]])
-                lazy_file = await client.send_cached_media(
-                    chat_id=query.from_user.id,
-                    file_id=file_id,
-                    caption=f_caption,
-                    reply_markup=keyboard,
-                    protect_content=True if ident == "filep" else False 
+                from plugins.commands import _send_single_media_to_user
+                delivered = await _send_single_media_to_user(
+                    client,
+                    query.from_user.id,
+                    file_id,
+                    protect=(ident == "filep"),
                 )
-                btnl = [[
-                InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')
-                ]]
+                if not delivered:
+                    return await query.answer('No such file exist.', show_alert=True)
                 await query.answer('Requested file has been sent to you privately. Check PM sweetheart ❤', show_alert=True)
-                l = await client.send_message(chat_id = query.from_user.id, text=f"<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>")
-                await asyncio.sleep(900)
-                await lazy_file.delete()
-                await l.edit_text("<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ᴅᴇʟᴇᴛᴇᴅ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ 👇</b>",reply_markup=InlineKeyboardMarkup(btnl))
         except UserIsBlocked:
             await query.answer('☣Unblock the bot sweetie!', show_alert=True)
         except PeerIdInvalid:
@@ -1067,36 +1056,23 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 protect=(ident == "checksubp"),
             )
             return
-        files_ = await get_file_details(file_id)
-        if not files_:
-            try:
-                await query.answer('No such file exist.', show_alert=True)
-            except Exception:
-                pass
-            return
-        files = files_[0]
-        title = files.file_name
-        size = get_size(files.file_size)
-        f_caption = format_file_caption(title, size, files.caption)
         try:
             await query.answer("Delivering your file...", show_alert=False)
         except Exception:
             pass
-        # Create the inline keyboard button with callback_data
-        button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
-        # Create the inline keyboard markup with the button
-        keyboard = InlineKeyboardMarkup([[button]])
         try:
             await query.message.delete()
         except Exception:
             pass
-        await client.send_cached_media(
-            chat_id=query.from_user.id,
-            file_id=file_id,
-            caption=f_caption,
-            reply_markup=keyboard,
-            protect_content=True if ident == 'checksubp' else False
+        from plugins.commands import _send_single_media_to_user
+        delivered = await _send_single_media_to_user(
+            client,
+            query.from_user.id,
+            file_id,
+            protect=(ident == 'checksubp'),
         )
+        if not delivered:
+            await client.send_message(chat_id=query.from_user.id, text="❌ Requested file was not found in database.")
     elif query.data == "pages":
         await query.answer()
     elif query.data == "start":
@@ -1297,67 +1273,36 @@ async def cb_handler(client: Client, query: CallbackQuery):
         )
     
     elif data.startswith("generate_stream_link"):
-        _, file_id = data.split(":")
+        _, file_id = data.split(":", 1)
         try:
             user_id = query.from_user.id
-            username =  query.from_user.mention 
-
-            log_msg = await client.send_cached_media(
-                chat_id=LOG_CHANNEL,
-                file_id=file_id,
+            is_private = (
+                getattr(getattr(query.message, "chat", None), "type", None) == enums.ChatType.PRIVATE
             )
-            raw_name = get_name(log_msg) or "Media_File"
-            fileName = quote_plus(raw_name)
-            await runtime_config.load_runtime_config()
-            resolved_base = runtime_config.get_gate_base_url(URL) or URL
-            base_url = resolved_base if resolved_base.endswith("/") else f"{resolved_base}/"
-            lazy_stream = f"{base_url}watch/{str(log_msg.id)}/{fileName}?hash={get_hash(log_msg)}"
-            if (
-                runtime_config.is_ads_enabled()
-                and runtime_config.is_web_ads_enabled()
-                and runtime_config.is_ads_admin_only()
-                and user_id in ADMINS
-            ):
-                lazy_stream += f"&adp={ad_gate.create_stream_ad_token(log_msg.id)}"
-
-            xo = await query.message.reply_text(f'🔐')
-            await asyncio.sleep(1)
-            await xo.delete()
-
-            await log_msg.reply_text(
-                text=f"•• ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ ꜰᴏʀ ɪᴅ #{user_id} \n•• ᴜꜱᴇʀɴᴀᴍᴇ : {username} \n\n•• ᖴᎥᒪᗴ Nᗩᗰᗴ : {fileName}",
-                quote=True,
-                disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('▶ Stream Online', url=lazy_stream)]])
-            )
-            share_file_url = f"https://t.me/share/url?url=https://t.me/{temp.U_NAME}?start=files_{file_id}&text=Download%20File"
-            reply_rows = []
-            can_miniapp = (
-                runtime_config.is_miniapp_player_enabled()
-                and lazy_stream.startswith("https://")
-                and getattr(getattr(query.message, "chat", None), "type", None) == enums.ChatType.PRIVATE
-            )
-            if can_miniapp:
-                miniapp_url = f"{lazy_stream}&webapp=1"
-                reply_rows.append([
-                    InlineKeyboardButton('🎬 Watch in Mini App', web_app=WebAppInfo(url=miniapp_url))
-                ])
-                reply_rows.append([
-                    InlineKeyboardButton('🌐 Browser Player', url=lazy_stream),
-                    InlineKeyboardButton("↗️ Share File", url=share_file_url),
-                ])
-            else:
-                reply_rows.append([InlineKeyboardButton('▶ Stream Online', url=lazy_stream)])
-                reply_rows.append([InlineKeyboardButton("↗️ Share File", url=share_file_url)])
-
-            await query.message.reply_text(
-                text="•• ꜱᴛʀᴇᴀᴍ ʟɪɴᴋ ɢᴇɴᴇʀᴀᴛᴇᴅ 🎬",
-                quote=True,
-                disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup(reply_rows),
-            )
+            xo = await query.message.reply_text('🔐')
+            try:
+                stream_msg = await stream_helper.send_stream_post_for_file(
+                    client,
+                    query.message.chat.id,
+                    file_id,
+                    requester_user_id=user_id,
+                    reply_to_message_id=query.message.id,
+                    allow_webapp=is_private,
+                )
+            finally:
+                try:
+                    await xo.delete()
+                except Exception:
+                    pass
+            if not stream_msg:
+                await query.answer("⚠️ Unable to generate stream link right now.", show_alert=True)
+                return
+            try:
+                await query.answer()
+            except Exception:
+                pass
         except Exception as e:
-            print(e)  # print the error message
+            print(e)
             await query.answer(f"☣something went wrong sweetheart\n\n{e}", show_alert=True)
             return
 
