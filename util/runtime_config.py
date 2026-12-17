@@ -25,7 +25,7 @@ _DEFAULT_STATE: dict[str, Any] = {
     "ads_enabled": True,              # Master switch: False disables ads everywhere
     "ads_admin_only": True,           # True = Test Mode (only admins see ads/gate)
     "ads_frequency": "per_file",      # "per_file" | "verify_12h" | "verify_24h"
-    "ads_timer_seconds": 0,           # 0 = instant link (no wait); 1..30 = countdown seconds
+    "ads_timer_seconds": 4,           # 0 = instant link (no wait); 1..30 = countdown seconds
     "web_ads_enabled": True,          # Ad slots on req.html / dl.html
     "miniapp_player_enabled": True,   # Legacy mirror of stream_player_mode ("webapp" / "both")
     "stream_player_mode": "both",     # "webapp" (Mini App only) | "external" (Browser only) | "both"

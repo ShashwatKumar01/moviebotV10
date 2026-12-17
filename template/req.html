@@ -98,14 +98,94 @@
             width: 184px; flex-shrink: 0; position: sticky; top: 76px; display: none;
         }
 
-        /* Player Box */
+        /* Player Stage & Controls Toolbar */
+        .player-stage {
+            position: relative;
+            margin-bottom: 0.72rem;
+        }
         .player-wrapper {
-            position: relative; background: #000; border-radius: 18px;
+            position: relative; background: #070a12; border-radius: 18px;
             overflow: hidden;
+            --plyr-video-background: #070a12;
+            --plyr-color-main: #3b82f6;
             box-shadow: 0 24px 55px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-subtle);
-            margin-bottom: 1rem;
         }
         .plyr--video { border-radius: 18px; max-height: 75vh; }
+        video::cue {
+            background: rgba(7, 10, 18, 0.82);
+            color: #f8fafc;
+            font-weight: 600;
+            text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+        }
+        .player-buffering-pill {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            z-index: 22; pointer-events: none;
+            display: none; align-items: center; gap: 0.5rem;
+            padding: 0.55rem 1rem; border-radius: 999px;
+            background: rgba(7, 10, 18, 0.86); border: 1px solid rgba(59, 130, 246, 0.45);
+            color: #e2e8f0; font-size: 0.82rem; font-weight: 700;
+            backdrop-filter: blur(8px);
+        }
+        .player-buffering-pill.visible { display: inline-flex; }
+
+        .stage-exit-bar {
+            position: absolute; top: 12px; right: 12px; z-index: 40;
+            display: none; gap: 0.45rem;
+        }
+        .stage-exit-btn {
+            display: inline-flex; align-items: center; gap: 0.35rem;
+            padding: 0.42rem 0.78rem; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.22);
+            background: rgba(7, 10, 18, 0.85); color: #fff; font-size: 0.76rem; font-weight: 700;
+            cursor: pointer; backdrop-filter: blur(10px);
+        }
+        .player-stage.stage-theater {
+            position: fixed; inset: 0; z-index: 99990; margin: 0;
+            background: #05070e; display: flex; align-items: center; justify-content: center; padding: 0.4rem;
+        }
+        .player-stage.stage-theater .player-wrapper {
+            width: 100%; height: 100%; max-height: 100vh; border-radius: 0;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .player-stage.stage-theater .plyr--video { max-height: 100vh; width: 100%; border-radius: 0; }
+        .player-stage.stage-theater .stage-exit-bar,
+        .player-stage.stage-rotated .stage-exit-bar { display: flex; }
+
+        .player-stage.stage-rotated {
+            position: fixed; top: 50%; left: 50%;
+            width: 100vh; height: 100vw;
+            transform: translate(-50%, -50%) rotate(90deg);
+            transform-origin: center center;
+            z-index: 99999; margin: 0;
+            background: #05070e; display: flex; align-items: center; justify-content: center;
+        }
+        .player-stage.stage-rotated .player-wrapper {
+            width: 100%; height: 100%; border-radius: 0;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .player-stage.stage-rotated .plyr--video {
+            width: 100%; height: 100%; max-height: 100vw; border-radius: 0;
+        }
+
+        .player-toolbar {
+            display: flex; flex-wrap: wrap; align-items: center; gap: 0.48rem;
+            margin-bottom: 1rem;
+        }
+        .tool-pill {
+            display: inline-flex; align-items: center; gap: 0.4rem;
+            background: var(--bg-surface); border: 1px solid var(--border-subtle);
+            border-radius: 11px; padding: 0.42rem 0.68rem;
+            color: var(--text-main); font-size: 0.78rem; font-weight: 600;
+            cursor: pointer; transition: all 0.18s ease;
+        }
+        .tool-pill:hover { background: var(--bg-card-hover); border-color: var(--border-highlight); }
+        .tool-pill i { color: #60a5fa; }
+        .tool-select {
+            background: transparent; border: none; color: #f8fafc;
+            font-family: inherit; font-size: 0.78rem; font-weight: 700;
+            outline: none; cursor: pointer; max-width: 148px;
+        }
+        .tool-select option { background: #0f172a; color: #f8fafc; }
+        .tool-pill.active-pill { border-color: rgba(59, 130, 246, 0.65); background: rgba(59, 130, 246, 0.18); }
 
         /* AAC Compat Seek Controls */
         .plyr--compat-active .plyr__controls .plyr__controls__item:first-child { margin-right: 0 !important; }
@@ -354,11 +434,69 @@
 
     <div class="page-shell">
         <main class="main-container">
-            <div class="player-wrapper">
-                <tag id="player" class="player" playsinline webkit-playsinline x-webkit-airplay="allow" controls preload="metadata">
-                    <source src="{{SRC}}" {{TYPE_ATTR}}>
-                    Your browser does not support media playback.
-                </tag>
+            <div id="playerStage" class="player-stage">
+                <div class="player-wrapper">
+                    <tag id="player" class="player" playsinline webkit-playsinline x-webkit-airplay="allow" controls preload="metadata">
+                        <source src="{{SRC}}" {{TYPE_ATTR}}>
+                        Your browser does not support media playback.
+                    </tag>
+                    <div id="playerBufferingPill" class="player-buffering-pill">
+                        <i class="fa-solid fa-spinner fa-spin"></i>
+                        <span id="playerBufferingText">Loading Stream...</span>
+                    </div>
+                </div>
+                <div class="stage-exit-bar">
+                    <button type="button" class="stage-exit-btn" onclick="toggleRotateScreen()" title="Rotate / Landscape">
+                        <i class="fa-solid fa-mobile-screen"></i><span>Rotate</span>
+                    </button>
+                    <button type="button" class="stage-exit-btn" onclick="exitStageModes()">
+                        <i class="fa-solid fa-compress"></i><span>Exit View</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="player-toolbar" id="playerMediaToolbar">
+                <label class="tool-pill" title="Audio Track">
+                    <i class="fa-solid fa-headphones"></i>
+                    <select id="audioTrackSelect" class="tool-select" aria-label="Audio Track" onchange="onAudioTrackChange(this.value)">
+                        <option value="0">Audio: Default</option>
+                    </select>
+                </label>
+
+                <label class="tool-pill" title="Subtitles Track">
+                    <i class="fa-solid fa-closed-captioning"></i>
+                    <select id="subtitleTrackSelect" class="tool-select" aria-label="Subtitles" onchange="onSubtitleTrackChange(this.value)">
+                        <option value="off">Subs: Off</option>
+                    </select>
+                </label>
+
+                <label for="localSubInput" class="tool-pill" title="Load local .SRT or .VTT file">
+                    <i class="fa-solid fa-file-arrow-up"></i>
+                    <span>+.SRT</span>
+                    <input id="localSubInput" type="file" accept=".srt,.vtt" style="display: none;" onchange="loadLocalSubtitleFile(event)">
+                </label>
+
+                <label class="tool-pill" id="qualityPickerWrap" title="Video Resolution">
+                    <i class="fa-solid fa-sliders"></i>
+                    <select id="qualitySelect" class="tool-select" aria-label="Quality" onchange="onQualityChange(this.value)">
+                        <option value="">Quality: Original</option>
+                    </select>
+                </label>
+
+                <button type="button" class="tool-pill" id="rotateScreenBtn" onclick="toggleRotateScreen()">
+                    <i class="fa-solid fa-rotate"></i>
+                    <span>Rotate</span>
+                </button>
+
+                <button type="button" class="tool-pill" id="expandScreenBtn" onclick="toggleSmartFullscreen()">
+                    <i class="fa-solid fa-expand"></i>
+                    <span>Fullscreen</span>
+                </button>
+
+                <button type="button" class="tool-pill" id="openBrowserFullBtn" style="display: none;" onclick="openFullPageInBrowser()">
+                    <i class="fa-solid fa-up-right-from-square"></i>
+                    <span>Full Browser</span>
+                </button>
             </div>
 
             <div class="ad-frame" id="topAdFrame">
@@ -491,22 +629,26 @@
     <script>
         const currentUrl = window.location.href;
         const tplSrc = "{{SRC}}";
-        const rawStreamUrl = (tplSrc && !tplSrc.includes("{{"))
+        let rawStreamUrl = (tplSrc && !tplSrc.includes("{{"))
             ? tplSrc
             : currentUrl.replace("/watch/", "/").replace(/([?&])(webapp|adp)=[^&]*&?/g, "$1").replace(/[?&]$/, "");
-        const rawDownloadUrl = currentUrl.replace("/watch/", "/").replace(/([?&])(webapp|adp)=[^&]*&?/g, "$1").replace(/[?&]$/, "");
-        const fileToken = "{{FILE_TOKEN}}";
+        let rawDownloadUrl = currentUrl.replace("/watch/", "/").replace(/([?&])(webapp|adp)=[^&]*&?/g, "$1").replace(/[?&]$/, "");
+        let rawWatchUrl = currentUrl.replace(/([?&])webapp=[^&]*&?/g, "$1").replace(/[?&]$/, "");
+        let fileToken = "{{FILE_TOKEN}}";
         const mediaTag = "{{TAG}}";
         const monetagSdkFn = {{MONETAG_SDK_FN_JSON}};
         const isWebAppFlag = {{IS_WEBAPP_JSON}};
         const hasTgWebApp = Boolean(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData);
         const isMiniApp = Boolean(isWebAppFlag || hasTgWebApp);
-        const hasValidToken = Boolean(fileToken && !fileToken.includes("{{"));
-        const probeUrl = hasValidToken ? `${window.location.origin}/probe/${fileToken}` : "";
-        const transcodeUrl = hasValidToken ? `${window.location.origin}/transcode/${fileToken}` : "";
+        let hasValidToken = Boolean(fileToken && !fileToken.includes("{{"));
+        let probeUrl = hasValidToken ? `${window.location.origin}/probe/${fileToken}` : "";
+        let transcodeUrl = hasValidToken ? `${window.location.origin}/transcode/${fileToken}` : "";
+        let subtitleBaseUrl = hasValidToken ? `${window.location.origin}/subtitle/${fileToken}` : "";
+        let switchQualityUrl = hasValidToken ? `${window.location.origin}/api/switch-quality/${fileToken}` : "";
         const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-        const fileNameLower = (document.getElementById('fileTitleDisplay')?.textContent || '').toLowerCase();
+        const isMobileDevice = isIOS || /Android|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+        let fileNameLower = (document.getElementById('fileTitleDisplay')?.textContent || '').toLowerCase();
 
         let compatMode = false;
         let canTranscode = true;
@@ -516,6 +658,11 @@
         let compatUiMounted = false;
         let plyrInstance = null;
         let monetagInAppInitialized = false;
+        let currentAudioIndex = 0;
+        let activeSubtitleBlobUrl = null;
+        let isRotatedView = false;
+        let isTheaterView = false;
+        let currentAdpToken = (new URLSearchParams(window.location.search).get('adp') || '').trim();
 
         function toggleMorePlayers() {
             const drawer = document.getElementById('morePlayersDrawer');
@@ -729,6 +876,21 @@
             timeDisplay.textContent = `${formatPlayerTime(effectiveTime)} / ${durText}`;
         }
 
+        function setBufferingIndicator(visible, label = 'Loading Stream...') {
+            const pill = document.getElementById('playerBufferingPill');
+            const txt = document.getElementById('playerBufferingText');
+            if (!pill) return;
+            if (txt && label) txt.textContent = label;
+            pill.classList.toggle('visible', Boolean(visible));
+        }
+
+        function buildTranscodeSrc(sec, audioIdx) {
+            const params = [];
+            if (sec && sec > 0.5) params.push(`t=${Number(sec).toFixed(1)}`);
+            if (audioIdx && audioIdx > 0) params.push(`a=${Number(audioIdx)}`);
+            return params.length ? `${transcodeUrl}?${params.join('&')}` : transcodeUrl;
+        }
+
         function seekCompatTo(targetSec, forcePlay = false) {
             const mediaEl = document.getElementById('player');
             if (!mediaEl || !transcodeUrl) return;
@@ -753,7 +915,7 @@
             mediaEl.muted = false;
             mediaEl.volume = 1;
             mediaEl.querySelectorAll('source').forEach((s) => s.remove());
-            mediaEl.src = target > 0.5 ? `${transcodeUrl}?t=${target.toFixed(1)}` : transcodeUrl;
+            mediaEl.src = buildTranscodeSrc(target, currentAudioIndex);
             mediaEl.load();
             if (prevRate !== 1) mediaEl.playbackRate = prevRate;
             updateCompatUi();
@@ -762,12 +924,13 @@
             }
         }
 
-        function enableAacCompatMode(startSec, autoPlay) {
-            if (compatMode || !transcodeUrl || !canTranscode) return;
+        function enableAacCompatMode(startSec, autoPlay, audioIdx = currentAudioIndex, forceReload = false) {
+            if ((compatMode && !forceReload) || !transcodeUrl || !canTranscode) return;
             const mediaEl = document.getElementById('player');
             if (!mediaEl) return;
 
             compatMode = true;
+            currentAudioIndex = Math.max(0, Number(audioIdx) || 0);
             streamOffset = Math.max(0, startSec || 0);
             hideCompatBanner();
 
@@ -778,7 +941,7 @@
             mediaEl.muted = false;
             mediaEl.volume = 1;
             mediaEl.querySelectorAll('source').forEach((s) => s.remove());
-            mediaEl.src = streamOffset > 0.5 ? `${transcodeUrl}?t=${streamOffset.toFixed(1)}` : transcodeUrl;
+            mediaEl.src = buildTranscodeSrc(streamOffset, currentAudioIndex);
             mediaEl.load();
             updateCompatUi();
 
@@ -787,6 +950,373 @@
                     showToast('Audio compatibility ready — tap Play');
                 });
             }
+        }
+
+        function getEffectiveCurrentTime() {
+            const mediaEl = document.getElementById('player');
+            if (!mediaEl) return 0;
+            return compatMode ? (streamOffset + (mediaEl.currentTime || 0)) : (mediaEl.currentTime || 0);
+        }
+
+        function populateAudioTracks(tracks) {
+            const sel = document.getElementById('audioTrackSelect');
+            if (!sel) return;
+            sel.innerHTML = '';
+            if (!Array.isArray(tracks) || tracks.length === 0) {
+                const opt = document.createElement('option');
+                opt.value = '0';
+                opt.textContent = 'Audio: Default';
+                sel.appendChild(opt);
+                return;
+            }
+            tracks.forEach((tr) => {
+                const opt = document.createElement('option');
+                opt.value = String(tr.index ?? 0);
+                opt.textContent = `Audio: ${tr.label || ('Track ' + ((tr.index ?? 0) + 1))}`;
+                if (Number(tr.index) === currentAudioIndex) opt.selected = true;
+                sel.appendChild(opt);
+            });
+        }
+
+        function populateSubtitleTracks(tracks) {
+            const sel = document.getElementById('subtitleTrackSelect');
+            if (!sel) return;
+            sel.innerHTML = '';
+            const offOpt = document.createElement('option');
+            offOpt.value = 'off';
+            offOpt.textContent = 'Subs: Off';
+            sel.appendChild(offOpt);
+            if (!Array.isArray(tracks)) return;
+            tracks.forEach((tr) => {
+                const opt = document.createElement('option');
+                if (tr.text_supported === false) {
+                    opt.value = `unsupported_${tr.index}`;
+                    opt.textContent = `Subs: ${tr.label || 'Track'} (VLC)`;
+                    opt.disabled = true;
+                } else {
+                    opt.value = String(tr.index ?? 0);
+                    opt.textContent = `Subs: ${tr.label || ('Track ' + ((tr.index ?? 0) + 1))}`;
+                }
+                sel.appendChild(opt);
+            });
+        }
+
+        function populateQualityOptions(qualities) {
+            const sel = document.getElementById('qualitySelect');
+            if (!sel) return;
+            sel.innerHTML = '';
+            if (!Array.isArray(qualities) || qualities.length === 0) {
+                const opt = document.createElement('option');
+                opt.value = '';
+                opt.textContent = 'Quality: Original';
+                sel.appendChild(opt);
+                return;
+            }
+            qualities.forEach((q) => {
+                const opt = document.createElement('option');
+                opt.value = q.current ? '' : (q.file_id || '');
+                const sz = q.size ? ` (${q.size})` : '';
+                opt.textContent = `${q.quality}${sz}${q.current ? ' ✓' : ''}`;
+                if (q.current) opt.selected = true;
+                sel.appendChild(opt);
+            });
+        }
+
+        function onAudioTrackChange(val) {
+            const idx = Math.max(0, Number(val) || 0);
+            if (!canTranscode || !transcodeUrl) {
+                showToast('Server audio switching unavailable right now');
+                return;
+            }
+            const cur = getEffectiveCurrentTime();
+            const mediaEl = document.getElementById('player');
+            const wasPlaying = mediaEl ? (!mediaEl.paused || cur > 0) : true;
+            setBufferingIndicator(true, 'Switching Audio...');
+            enableAacCompatMode(cur, wasPlaying, idx, true);
+            showToast('Switching audio track...');
+        }
+
+        function clearActiveSubtitles() {
+            const mediaEl = document.getElementById('player');
+            if (!mediaEl) return;
+            mediaEl.querySelectorAll('track[data-custom-sub="1"]').forEach((t) => t.remove());
+            if (mediaEl.textTracks) {
+                for (let i = 0; i < mediaEl.textTracks.length; i += 1) {
+                    mediaEl.textTracks[i].mode = 'disabled';
+                }
+            }
+            if (activeSubtitleBlobUrl) {
+                URL.revokeObjectURL(activeSubtitleBlobUrl);
+                activeSubtitleBlobUrl = null;
+            }
+        }
+
+        function attachWebVttText(vttText, labelText) {
+            const mediaEl = document.getElementById('player');
+            if (!mediaEl) return;
+            clearActiveSubtitles();
+            const clean = vttText.startsWith('WEBVTT') ? vttText : `WEBVTT\n\n${vttText}`;
+            const blob = new Blob([clean], { type: 'text/vtt;charset=utf-8' });
+            activeSubtitleBlobUrl = URL.createObjectURL(blob);
+            const track = document.createElement('track');
+            track.kind = 'subtitles';
+            track.label = labelText || 'Subtitles';
+            track.srclang = 'en';
+            track.src = activeSubtitleBlobUrl;
+            track.default = true;
+            track.setAttribute('data-custom-sub', '1');
+            mediaEl.appendChild(track);
+            setTimeout(() => {
+                if (mediaEl.textTracks && mediaEl.textTracks.length > 0) {
+                    const last = mediaEl.textTracks[mediaEl.textTracks.length - 1];
+                    last.mode = 'showing';
+                }
+                if (plyrInstance && plyrInstance.captions) {
+                    try { plyrInstance.captions.active = true; } catch (_) {}
+                }
+            }, 60);
+        }
+
+        function convertSrtToVtt(rawText) {
+            const norm = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+            const vttBody = norm.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+            return vttBody.startsWith('WEBVTT') ? vttBody : `WEBVTT\n\n${vttBody}`;
+        }
+
+        async function onSubtitleTrackChange(val) {
+            if (!val || val === 'off') {
+                clearActiveSubtitles();
+                showToast('Subtitles turned off');
+                return;
+            }
+            if (!subtitleBaseUrl) return;
+            showToast('Extracting subtitles (may take a few seconds)...');
+            try {
+                const resp = await fetch(`${subtitleBaseUrl}?s=${encodeURIComponent(val)}`);
+                if (!resp.ok) {
+                    showToast('Subtitle extraction unavailable — use +.SRT button');
+                    return;
+                }
+                const vtt = await resp.text();
+                attachWebVttText(vtt, `Track ${Number(val) + 1}`);
+                showToast('Subtitles loaded!');
+            } catch (_) {
+                showToast('Failed to load subtitle track');
+            }
+        }
+
+        function loadLocalSubtitleFile(event) {
+            const file = event?.target?.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                const vtt = convertSrtToVtt(String(reader.result || ''));
+                attachWebVttText(vtt, file.name);
+                const sel = document.getElementById('subtitleTrackSelect');
+                if (sel) {
+                    let customOpt = sel.querySelector('option[value="local"]');
+                    if (!customOpt) {
+                        customOpt = document.createElement('option');
+                        customOpt.value = 'local';
+                        sel.appendChild(customOpt);
+                    }
+                    customOpt.textContent = `Subs: ${file.name.slice(0, 18)}`;
+                    sel.value = 'local';
+                }
+                showToast('Loaded local subtitles!');
+            };
+            reader.readAsText(file);
+        }
+
+        async function onQualityChange(targetFileId) {
+            if (!targetFileId || !switchQualityUrl) return;
+            const sel = document.getElementById('qualitySelect');
+            const resumeTime = getEffectiveCurrentTime();
+            const mediaEl = document.getElementById('player');
+            const wasPlaying = mediaEl ? !mediaEl.paused : true;
+            setBufferingIndicator(true, 'Switching Quality...');
+            showToast('Switching resolution...');
+            try {
+                const resp = await fetch(switchQualityUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ file_id: targetFileId, webapp: isMiniApp, adp: currentAdpToken }),
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok || !data.src) {
+                    showToast(data.error || 'Could not switch quality');
+                    setBufferingIndicator(false);
+                    return;
+                }
+                fileToken = data.file_token || fileToken;
+                rawStreamUrl = data.src;
+                rawDownloadUrl = data.download_url || data.src;
+                rawWatchUrl = (data.watch_url || rawWatchUrl).replace(/([?&])webapp=[^&]*&?/g, "$1").replace(/[?&]$/, "");
+                probeUrl = data.probe_url || probeUrl;
+                transcodeUrl = data.transcode_url || transcodeUrl;
+                subtitleBaseUrl = data.subtitle_url || subtitleBaseUrl;
+                switchQualityUrl = `${window.location.origin}/api/switch-quality/${fileToken}`;
+
+                const titleEl = document.getElementById('fileTitleDisplay');
+                const sizeEl = document.getElementById('fileSizeBadge');
+                if (titleEl && data.file_name) {
+                    titleEl.textContent = data.file_name;
+                    fileNameLower = data.file_name.toLowerCase();
+                }
+                if (sizeEl && data.file_size) sizeEl.textContent = data.file_size;
+
+                compatMode = false;
+                compatUiMounted = false;
+                currentAudioIndex = 0;
+                knownDuration = 0;
+                streamOffset = 0;
+                document.querySelector('.plyr')?.classList.remove('plyr--compat-active');
+                document.getElementById('audioCompatBadge')?.style.setProperty('display', 'none');
+
+                if (mediaEl) {
+                    mediaEl.querySelectorAll('source').forEach((s) => s.remove());
+                    mediaEl.src = data.src;
+                    mediaEl.load();
+                    const seekAfterMeta = () => {
+                        if (resumeTime > 2 && Number.isFinite(mediaEl.duration) && mediaEl.duration > resumeTime) {
+                            mediaEl.currentTime = resumeTime;
+                        }
+                        if (wasPlaying) mediaEl.play().catch(() => {});
+                    };
+                    mediaEl.addEventListener('loadedmetadata', seekAfterMeta, { once: true });
+                }
+                runStreamProbe(mediaEl);
+                showToast('Quality switched!');
+            } catch (_) {
+                showToast('Failed to switch quality');
+                setBufferingIndicator(false);
+            } finally {
+                if (sel) sel.blur();
+            }
+        }
+
+        function openFullPageInBrowser() {
+            openExternalTarget(rawWatchUrl);
+        }
+
+        function exitStageModes() {
+            const stage = document.getElementById('playerStage');
+            isRotatedView = false;
+            isTheaterView = false;
+            if (stage) {
+                stage.classList.remove('stage-rotated', 'stage-theater');
+            }
+            if (document.fullscreenElement && document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+            }
+            if (screen.orientation && screen.orientation.unlock) {
+                try { screen.orientation.unlock(); } catch (_) {}
+            }
+            if (hasTgWebApp && window.Telegram?.WebApp?.exitFullscreen) {
+                try { window.Telegram.WebApp.exitFullscreen(); } catch (_) {}
+            }
+            document.getElementById('rotateScreenBtn')?.classList.remove('active-pill');
+            document.getElementById('expandScreenBtn')?.classList.remove('active-pill');
+        }
+
+        async function toggleSmartFullscreen() {
+            const stage = document.getElementById('playerStage');
+            const mediaEl = document.getElementById('player');
+            const tg = window.Telegram?.WebApp;
+
+            if (isTheaterView || document.fullscreenElement) {
+                exitStageModes();
+                return;
+            }
+
+            // Try Telegram Mini App 8.0+ fullscreen first if running inside Telegram
+            if (hasTgWebApp && tg && typeof tg.requestFullscreen === 'function' && !tg.isFullscreen) {
+                try { tg.requestFullscreen(); } catch (_) {}
+            }
+
+            // Try standard DOM Fullscreen on the stage container (not just raw video, so subs/rotate stay inside)
+            let nativeEntered = false;
+            if (stage) {
+                const reqFs = stage.requestFullscreen || stage.webkitRequestFullscreen || stage.msRequestFullscreen;
+                if (typeof reqFs === 'function') {
+                    try {
+                        await reqFs.call(stage);
+                        nativeEntered = Boolean(document.fullscreenElement);
+                    } catch (_) {
+                        nativeEntered = false;
+                    }
+                }
+            }
+            if (!nativeEntered && isIOS && mediaEl && typeof mediaEl.webkitEnterFullscreen === 'function') {
+                try { mediaEl.webkitEnterFullscreen(); return; } catch (_) {}
+            }
+
+            if (!nativeEntered) {
+                isTheaterView = true;
+                if (stage) stage.classList.add('stage-theater');
+                document.getElementById('expandScreenBtn')?.classList.add('active-pill');
+                if (hasTgWebApp && !isMobileDevice) {
+                    showToast('Use "Full Browser" if Telegram Desktop modal feels small');
+                }
+            }
+        }
+
+        async function toggleRotateScreen() {
+            const stage = document.getElementById('playerStage');
+            const btn = document.getElementById('rotateScreenBtn');
+            if (!stage) return;
+
+            if (isRotatedView) {
+                exitStageModes();
+                return;
+            }
+
+            // Try real hardware landscape orientation lock first on mobile browsers
+            if (screen.orientation && typeof screen.orientation.lock === 'function') {
+                try {
+                    const reqFs = stage.requestFullscreen || stage.webkitRequestFullscreen;
+                    if (!document.fullscreenElement && typeof reqFs === 'function') {
+                        await reqFs.call(stage);
+                    }
+                    await screen.orientation.lock('landscape');
+                    if (btn) btn.classList.add('active-pill');
+                    return;
+                } catch (_) {
+                    // Telegram in-app WebView & iOS Safari deny orientation.lock -> fall through cleanly to CSS 90deg rotate
+                }
+            }
+
+            isTheaterView = false;
+            isRotatedView = true;
+            stage.classList.remove('stage-theater');
+            stage.classList.add('stage-rotated');
+            if (btn) btn.classList.add('active-pill');
+            showToast('Landscape view active — tap Exit View to restore');
+        }
+
+        function runStreamProbe(mediaEl) {
+            if (mediaTag !== 'video' || !probeUrl) return;
+            fetch(probeUrl)
+                .then((res) => (res.ok ? res.json() : null))
+                .then((info) => {
+                    if (!info) return;
+                    if (typeof info.duration === 'number' && info.duration > 0) {
+                        knownDuration = info.duration;
+                        updateCompatUi();
+                    }
+                    if (typeof info.can_transcode === 'boolean') {
+                        canTranscode = info.can_transcode;
+                    }
+                    populateAudioTracks(info.audio_tracks || []);
+                    populateSubtitleTracks(info.subtitle_tracks || []);
+                    populateQualityOptions(info.qualities || []);
+                    if (info.needs_aac && canTranscode && !compatMode && !isIOS) {
+                        const wasPlaying = mediaEl && !mediaEl.paused && mediaEl.currentTime > 0;
+                        const resumeAt = mediaEl ? mediaEl.currentTime : 0;
+                        enableAacCompatMode(resumeAt, wasPlaying, currentAudioIndex, false);
+                    }
+                })
+                .catch((err) => { console.warn('Codec probe error:', err); });
         }
 
         document.addEventListener('DOMContentLoaded', () => {
@@ -803,6 +1333,13 @@
             if (isMiniApp) {
                 const nav = document.getElementById('streamNavbar');
                 if (nav && hasTgWebApp) nav.style.display = 'none';
+                const fullBtn = document.getElementById('openBrowserFullBtn');
+                if (fullBtn) fullBtn.style.display = 'inline-flex';
+                if (window.Telegram?.WebApp?.onEvent) {
+                    window.Telegram.WebApp.onEvent('fullscreenFailed', () => {
+                        showToast('Tap "Full Browser" for full laptop screen!');
+                    });
+                }
                 initMonetagInAppInterstitial();
             }
 
@@ -842,14 +1379,28 @@
 
             const mediaEl = document.getElementById('player');
             if (mediaEl) {
+                mediaEl.addEventListener('loadstart', () => setBufferingIndicator(true, 'Loading Stream...'));
+                mediaEl.addEventListener('waiting', () => setBufferingIndicator(true, 'Buffering...'));
+                mediaEl.addEventListener('canplay', () => setBufferingIndicator(false));
+                mediaEl.addEventListener('playing', () => setBufferingIndicator(false));
+                mediaEl.addEventListener('loadeddata', () => setBufferingIndicator(false));
+
                 mediaEl.addEventListener('loadedmetadata', () => {
+                    setBufferingIndicator(false);
                     if (!compatMode && Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
                         knownDuration = mediaEl.duration;
                         updateCompatUi();
                     }
+                    if (mediaTag === 'video' && mediaEl.videoWidth === 0 && mediaEl.videoHeight === 0) {
+                        showCompatBanner(
+                            'Black Video Screen? (HEVC / x265 Codec)',
+                            'Your browser cannot render this video codec natively. Switch to <strong>720p / 480p</strong> in Quality above, or tap <strong>Open in VLC</strong> / <strong>MX Player</strong> / <strong>Download</strong>.'
+                        );
+                    }
                 });
 
                 mediaEl.addEventListener('error', () => {
+                    setBufferingIndicator(false);
                     showCompatBanner(
                         isIOS ? 'Cannot play this format in iOS Safari' : 'Browser cannot play this video codec',
                         'This file uses a container/codec (like <strong>MKV / HEVC / AC3</strong>) not supported by your browser. Tap <strong>Open in VLC</strong> (or <strong>Outplayer</strong> / <strong>MX Player</strong>) below, or download the file.'
@@ -889,36 +1440,27 @@
                     speed: { selected: 1, options: [0.5, 0.75, 1, 1.25, 1.5, 2] },
                     keyboard: { focused: true, global: true },
                     tooltips: { controls: true, seek: true },
-                    fullscreen: { enabled: true, fallback: true, iosNative: false },
+                    fullscreen: { enabled: true, fallback: false, iosNative: false },
                     storage: { enabled: false },
                     muted: false,
                     volume: 1,
                     urls: { download: rawDownloadUrl }
                 });
+                const fsBtn = document.querySelector('.plyr [data-plyr="fullscreen"]');
+                if (fsBtn) {
+                    fsBtn.addEventListener('click', (ev) => {
+                        if (hasTgWebApp || !document.fullscreenEnabled) {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            toggleSmartFullscreen();
+                        }
+                    }, true);
+                }
             } catch (e) {
                 console.warn('Plyr initialization fallback to native video controls:', e);
             }
 
-            if (mediaTag === 'video' && !isIOS && probeUrl) {
-                fetch(probeUrl)
-                    .then((res) => (res.ok ? res.json() : null))
-                    .then((info) => {
-                        if (!info) return;
-                        if (typeof info.duration === 'number' && info.duration > 0) {
-                            knownDuration = info.duration;
-                            updateCompatUi();
-                        }
-                        if (typeof info.can_transcode === 'boolean') {
-                            canTranscode = info.can_transcode;
-                        }
-                        if (info.needs_aac && canTranscode && !compatMode) {
-                            const wasPlaying = mediaEl && !mediaEl.paused && mediaEl.currentTime > 0;
-                            const resumeAt = mediaEl ? mediaEl.currentTime : 0;
-                            enableAacCompatMode(resumeAt, wasPlaying);
-                        }
-                    })
-                    .catch((err) => { console.warn('Codec probe error:', err); });
-            }
+            runStreamProbe(mediaEl);
         });
 
         function copyStreamLink() {

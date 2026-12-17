@@ -1,31 +1,27 @@
 """Shared Telegram /admin control panel for Primary Bot and Secondary Bot.
 
-Lets admins manage live via inline buttons without touching Railway/Koyeb env vars:
+Lets admins manage live via inline buttons without touching hosting env vars:
 - Primary & Secondary Bot Force-Sub Channel IDs & Invite Links
-- Ads Master ON/OFF, Test Mode (Admin Only vs All Users), Frequency (Per-File / 12h / 24h), Timer
-- Gate Domain (e.g. https://onlinemp4.com) & Adsterra/Monetag Script Slots
-- Instant 1-Page Gate & Stream Ad Test Links + Live Bot Usage Stats
+- Stream Player Display Mode (WebApp Only / External Only / Both)
+- Live Bot Usage Stats
 """
 
 from __future__ import annotations
 
 import html as _html
 import logging
-import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from pyrogram import Client, filters
+from pyrogram import Client
 from pyrogram.enums import ParseMode
 from pyrogram.errors import RPCError
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from util import ad_gate, runtime_config
+from util import runtime_config
 
 logger = logging.getLogger(__name__)
-
-_CHANNEL_INPUT_SPLIT_RE = re.compile(r"[\s|,]+")
 
 
 def _resolve_admin_ids(extra_admins: Any = None) -> set[int]:
@@ -98,10 +94,6 @@ def _get_effective_channels(bot_role: str) -> tuple[list[dict[str, str]], bool]:
         return [], False
 
 
-def _format_slot_badge(val: str) -> str:
-    return f"✅ ({len(val)}ch)" if val else "❌ Empty"
-
-
 def _stream_mode_meta(mode: str | None = None) -> tuple[str, str, str]:
     m = (mode or runtime_config.get_stream_player_mode()).lower()
     if m == "webapp":
@@ -128,48 +120,23 @@ def _stream_mode_row(callback_prefix: str, current_mode: str) -> list[InlineKeyb
 
 def _build_stream_view() -> tuple[str, InlineKeyboardMarkup]:
     mode, short_label, desc = _stream_mode_meta()
-    m_zone = runtime_config.get_monetag_zone_id()
     text = (
         "📺 <b>Stream Player Display Mode</b>\n\n"
         f"• <b>Active Option:</b> {short_label}\n"
-        f"• <b>Behavior:</b> <i>{desc}</i>\n"
-        f"• <b>Mini App Monetag Zone:</b> <code>{_html.escape(m_zone or 'Not Set')}</code>\n\n"
+        f"• <b>Behavior:</b> <i>{desc}</i>\n\n"
         "<i>Neeche se simple option chunein — jab bhi bot movie file ya Stream Post bhejega, "
         "user ko sirf chune hue button(s) hi dikhenge:</i>"
     )
     kb = InlineKeyboardMarkup([
         _stream_mode_row("adm:stream_set", mode),
-        [InlineKeyboardButton("💰 Open Ads & Mode Controls", callback_data="adm:ads")],
         [InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home")],
     ])
     return text, kb
 
 
 def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
-    snap = runtime_config.get_snapshot()
-    snippets = runtime_config.get_ad_snippets()
-
     pri_list, pri_ovr = _get_effective_channels("primary")
     sec_list, sec_ovr = _get_effective_channels("secondary")
-
-    ads_on = bool(snap.get("ads_enabled"))
-    admin_only = bool(snap.get("ads_admin_only"))
-    if not ads_on:
-        ads_status = "❌ OFF (No ads anywhere)"
-    elif admin_only:
-        ads_status = "🧪 ON — Admin Test Only (Users Safe)"
-    else:
-        ads_status = "🌍 ON — LIVE for All Free Users"
-
-    freq_map = {
-        "per_file": "Per File Link",
-        "verify_12h": "12-Hour Verify Pass",
-        "verify_24h": "24-Hour Verify Pass",
-    }
-    freq_label = freq_map.get(str(snap.get("ads_frequency")), "Per File Link")
-    timer_s = runtime_config.get_ads_timer_seconds()
-    gate_url = runtime_config.get_gate_base_url() or "Not Set (Fallback Env)"
-    web_ads = "✅ ON" if snap.get("web_ads_enabled") else "❌ OFF"
     _, stream_short, _ = _stream_mode_meta()
     fsub_admins = "✅ Checked" if runtime_config.get_force_sub_check_admins(True) else "⏭ Bypassed"
 
@@ -181,16 +148,7 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
         f"📢 <b>Primary Force-Sub:</b> <code>{len(pri_list)}</code> ch ({pri_tag})\n"
         f"📢 <b>Secondary Force-Sub:</b> <code>{len(sec_list)}</code> ch ({sec_tag})\n"
         f"👮 <b>Force-Sub on Admins:</b> {fsub_admins}\n\n"
-        f"💰 <b>Ads Status:</b> {ads_status}\n"
-        f"🔁 <b>Gate Mode:</b> {freq_label} | ⏱ <b>Timer:</b> <code>{timer_s}s</code>\n"
-        f"📺 <b>Stream Player:</b> {stream_short} | <b>Web Ads:</b> {web_ads}\n"
-        f"🌐 <b>Gate Domain:</b> <code>{_html.escape(gate_url)}</code>\n\n"
-        f"🧩 <b>Ad Slots:</b> Head {_format_slot_badge(snippets['ad_head_script'])} • "
-        f"Social {_format_slot_badge(snippets['ad_social_script'])}\n"
-        f"• Top {_format_slot_badge(snippets['ad_top_html'])} • "
-        f"Mid {_format_slot_badge(snippets['ad_mid_html'])} • "
-        f"Bottom {_format_slot_badge(snippets['ad_bottom_html'])}\n"
-        f"• DirectLink {_format_slot_badge(snippets['ad_direct_link'])}"
+        f"📺 <b>Stream Player:</b> {stream_short}"
     )
 
     kb = InlineKeyboardMarkup([
@@ -199,14 +157,7 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton("📢 Secondary Force-Sub", callback_data="adm:fsub:secondary"),
         ],
         [
-            InlineKeyboardButton("💰 Ads & Mode Controls", callback_data="adm:ads"),
-            InlineKeyboardButton("🌐 Domain & Ad Codes", callback_data="adm:codes"),
-        ],
-        [
             InlineKeyboardButton(f"📺 Stream: {stream_short}", callback_data="adm:stream"),
-            InlineKeyboardButton("🧪 Test 1-Page Gate", callback_data="adm:test"),
-        ],
-        [
             InlineKeyboardButton("📊 Live Bot Stats", callback_data="adm:stats"),
         ],
         [
@@ -262,124 +213,6 @@ def _build_fsub_view(target_bot: str) -> tuple[str, InlineKeyboardMarkup]:
     return "\n".join(lines), InlineKeyboardMarkup(rows)
 
 
-def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
-    snap = runtime_config.get_snapshot()
-    ads_on = bool(snap.get("ads_enabled"))
-    admin_only = bool(snap.get("ads_admin_only"))
-    freq = runtime_config.get_ads_frequency()
-    timer_s = runtime_config.get_ads_timer_seconds()
-    timer_label = "Instant (0s — No Wait)" if timer_s <= 0 else f"{timer_s} seconds"
-    web_ads = bool(snap.get("web_ads_enabled"))
-    stream_mode, stream_short, stream_desc = _stream_mode_meta()
-    monetag_zone = runtime_config.get_monetag_zone_id()
-
-    freq_desc = {
-        "per_file": "Per File Link (Har deep bot file link 1-page gate se jaayega)",
-        "verify_12h": "12-Hour Verify Pass (12h mein 1 baar 1-page verify)",
-        "verify_24h": "24-Hour Verify Pass (24h mein 1 baar 1-page verify)",
-    }.get(freq, "Per File Link")
-
-    text = (
-        "💰 <b>Ads & Gate Behavior Controls</b>\n\n"
-        f"• <b>Master Ads Switch:</b> {'✅ ON' if ads_on else '❌ OFF'}\n"
-        f"• <b>Audience Mode:</b> {'🧪 Admin Test Only (Regular users unaffected)' if admin_only else '🌍 All Users (LIVE)'}\n"
-        f"• <b>Frequency:</b> {freq_desc}\n"
-        f"• <b>1-Page Countdown Timer:</b> <code>{timer_label}</code>\n"
-        f"• <b>Web Stream & Download Ads (req/dl):</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
-        f"• <b>Stream Buttons:</b> {stream_short} — <i>{stream_desc}</i>\n"
-        f"• <b>Mini App Monetag Zone:</b> <code>{_html.escape(monetag_zone or 'Not Set')}</code>\n\n"
-        "<i>Recommended flow: Pehle 'Admin Test Only' mein go.onlinemp4.com par ads test karein, "
-        "sab ok lage tab 'All Users (LIVE)' switch karein.</i>"
-    )
-
-    kb = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                f"Master Ads: {'✅ ON' if ads_on else '❌ OFF'}",
-                callback_data="adm:ads_toggle_master",
-            ),
-            InlineKeyboardButton(
-                f"Audience: {'🧪 Admin Test' if admin_only else '🌍 All Users'}",
-                callback_data="adm:ads_toggle_aud",
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                f"Mode: {freq.upper().replace('_', ' ')}",
-                callback_data="adm:ads_cycle_freq",
-            ),
-            InlineKeyboardButton(
-                f"Web Stream Ads: {'✅ ON' if web_ads else '❌ OFF'}",
-                callback_data="adm:ads_toggle_web",
-            ),
-        ],
-        _stream_mode_row("adm:ads_stream_set", stream_mode),
-        [
-            InlineKeyboardButton("➖ -2s", callback_data="adm:ads_timer:-2"),
-            InlineKeyboardButton(f"⏱ {timer_s}s" if timer_s > 0 else "⏱ 0s (Instant)", callback_data="adm:noop"),
-            InlineKeyboardButton("➕ +2s", callback_data="adm:ads_timer:+2"),
-        ],
-        [
-            InlineKeyboardButton("⚡ 0s (No Wait)", callback_data="adm:ads_set_t:0"),
-            InlineKeyboardButton("⚡ 5s", callback_data="adm:ads_set_t:5"),
-            InlineKeyboardButton("⚡ 8s", callback_data="adm:ads_set_t:8"),
-            InlineKeyboardButton("⚡ 10s", callback_data="adm:ads_set_t:10"),
-        ],
-        [
-            InlineKeyboardButton("🔄 Reset 12h/24h Verify Passes", callback_data="adm:ads_reset_passes"),
-        ],
-        [
-            InlineKeyboardButton("🧪 Get Test Gate Link", callback_data="adm:test"),
-            InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home"),
-        ],
-    ])
-    return text, kb
-
-
-def _build_codes_view() -> tuple[str, InlineKeyboardMarkup]:
-    snippets = runtime_config.get_ad_snippets()
-    gate_url = runtime_config.get_gate_base_url() or "Not Set"
-    m_zone = runtime_config.get_monetag_zone_id()
-    m_fn = runtime_config.get_monetag_sdk_fn()
-
-    text = (
-        "🌐 <b>Gate Domain & Adsterra/Monetag Script Slots</b>\n\n"
-        f"• <b>Gate Domain URL:</b> <code>{_html.escape(gate_url)}</code>\n"
-        f"• <b>Monetag Mini App Zone:</b> <code>{_html.escape(m_zone or 'Not Set')}</code> "
-        f"(<code>{_html.escape(m_fn or '-')}</code>)\n"
-        f"• <b>Head / Popunder Script:</b> {_format_slot_badge(snippets['ad_head_script'])}\n"
-        f"• <b>Social Bar Script:</b> {_format_slot_badge(snippets['ad_social_script'])}\n"
-        f"• <b>Top Banner HTML:</b> {_format_slot_badge(snippets['ad_top_html'])}\n"
-        f"• <b>Mid Native Banner HTML:</b> {_format_slot_badge(snippets['ad_mid_html'])}\n"
-        f"• <b>Bottom / Rail Banner HTML:</b> {_format_slot_badge(snippets['ad_bottom_html'])}\n"
-        f"• <b>Direct / Smartlink URL:</b> {_format_slot_badge(snippets['ad_direct_link'])}\n\n"
-        "<i>Kisi bhi slot ko update karne ke liye button tap karein aur script/URL reply karein "
-        "(hatane ke liye <code>clear</code> bhejein).</i>"
-    )
-
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🌐 Set Gate Domain (e.g. go.onlinemp4.com)", callback_data="adm:set_code:gate_base_url")],
-        [InlineKeyboardButton("📱 Set Monetag Mini App SDK / Zone", callback_data="adm:set_code:monetag_zone_id")],
-        [
-            InlineKeyboardButton("🔥 Head / Popunder", callback_data="adm:set_code:ad_head_script"),
-            InlineKeyboardButton("💬 Social Bar", callback_data="adm:set_code:ad_social_script"),
-        ],
-        [
-            InlineKeyboardButton("🖼 Top Banner", callback_data="adm:set_code:ad_top_html"),
-            InlineKeyboardButton("📦 Mid Native", callback_data="adm:set_code:ad_mid_html"),
-        ],
-        [
-            InlineKeyboardButton("⬇️ Bottom / Rail Banner", callback_data="adm:set_code:ad_bottom_html"),
-            InlineKeyboardButton("🔗 Direct Link URL", callback_data="adm:set_code:ad_direct_link"),
-        ],
-        [
-            InlineKeyboardButton("🗑 Clear All Ad Scripts", callback_data="adm:clear_all_codes_ask"),
-            InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home"),
-        ],
-    ])
-    return text, kb
-
-
 async def _build_stats_view() -> tuple[str, InlineKeyboardMarkup]:
     db = runtime_config.get_runtime_db()
     if db is None:
@@ -433,78 +266,6 @@ async def _build_stats_view() -> tuple[str, InlineKeyboardMarkup]:
         ]
     ])
     return text, kb
-
-
-async def _build_test_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
-    snap = runtime_config.get_snapshot()
-    gate_base = runtime_config.get_gate_base_url()
-    file_bot = ""
-    try:
-        from utils import temp
-        file_bot = str(getattr(temp, "U_NAME", "") or "").strip().lstrip("@")
-    except Exception:
-        pass
-    if not file_bot:
-        try:
-            from autofilter_bot.config import load_primary_config
-            cfg = load_primary_config()
-            if cfg:
-                file_bot = cfg.file_bot_username
-        except Exception:
-            pass
-    file_bot = file_bot or "iMoviesMagic_Bot"
-
-    sample_fid = None
-    sample_name = "Test Sample File (Demo)"
-    db = runtime_config.get_runtime_db()
-    if db is not None:
-        try:
-            coll_name = "Telegram_files"
-            try:
-                from info import COLLECTION_NAME
-                coll_name = COLLECTION_NAME or "Telegram_files"
-            except Exception:
-                pass
-            doc = await db[coll_name].find_one({}, {"_id": 1, "file_name": 1})
-            if doc and doc.get("_id"):
-                sample_fid = str(doc["_id"])
-                sample_name = str(doc.get("file_name") or sample_name)
-        except Exception:
-            pass
-
-    target_type = "file" if sample_fid else "test"
-    target_val = sample_fid or "demo"
-    test_gate_url = ad_gate.build_gate_url(
-        target_type,
-        target_val,
-        file_bot_username=file_bot,
-        user_id=user_id,
-        preview=True,
-    )
-    home_preview_url = f"{gate_base}/?adp={ad_gate.create_home_ad_token()}" if gate_base else ""
-
-    rows: list[list[InlineKeyboardButton]] = []
-    if gate_base and test_gate_url.startswith(("http://", "https://")):
-        rows.append([InlineKeyboardButton("🚀 Open 1-Page Ad Gate Test", url=test_gate_url)])
-    if home_preview_url:
-        rows.append([InlineKeyboardButton("🌐 Preview Homepage With Ads", url=home_preview_url)])
-    rows.append([InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home")])
-
-    domain_note = (
-        f"<code>{_html.escape(gate_base)}</code>"
-        if gate_base
-        else "❌ <i>Not set! Domain & Ad Codes mein जाकर https://onlinemp4.com set karein.</i>"
-    )
-    text = (
-        "🧪 <b>Admin Test & Preview</b>\n\n"
-        f"• <b>Gate Domain:</b> {domain_note}\n"
-        f"• <b>Sample Target:</b> <code>{_html.escape(sample_name[:60])}</code>\n"
-        f"• <b>Ads Master:</b> {'✅ ON' if snap.get('ads_enabled') else '❌ OFF'} | "
-        f"<b>Audience:</b> {'🧪 Admin Only' if snap.get('ads_admin_only') else '🌍 All Users'}\n\n"
-        "<i>Neeche button par click karke apna 1-page gate + Adsterra codes live test karein. "
-        "Bot mein kisi movie ko search karke file button click karne par bhi aapko yahi gate dikhega!</i>"
-    )
-    return text, InlineKeyboardMarkup(rows)
 
 
 async def _edit_or_send(target: Message | CallbackQuery, text: str, kb: InlineKeyboardMarkup) -> None:
@@ -714,54 +475,13 @@ async def handle_admin_callback(
         await _edit_or_send(query, text, kb)
         return
 
-    # Ads & mode menus
-    if data == "adm:ads":
-        await query.answer()
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data == "adm:ads_toggle_master":
-        curr = runtime_config.is_ads_enabled()
-        await runtime_config.update_runtime_config({"ads_enabled": not curr})
-        await query.answer(f"Ads Master: {'ON ✅' if not curr else 'OFF ❌'}")
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data == "adm:ads_toggle_aud":
-        curr = runtime_config.is_ads_admin_only()
-        await runtime_config.update_runtime_config({"ads_admin_only": not curr})
-        await query.answer("Audience: Admin Test Only 🧪" if not curr else "Audience: All Users LIVE 🌍")
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data == "adm:ads_cycle_freq":
-        order = ["per_file", "verify_12h", "verify_24h"]
-        curr = runtime_config.get_ads_frequency()
-        nxt = order[(order.index(curr) + 1) % len(order)] if curr in order else "per_file"
-        await runtime_config.update_runtime_config({"ads_frequency": nxt})
-        await query.answer(f"Mode: {nxt}")
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data == "adm:ads_toggle_web":
-        curr = runtime_config.is_web_ads_enabled()
-        await runtime_config.update_runtime_config({"web_ads_enabled": not curr})
-        await query.answer(f"Web Stream Ads: {'ON ✅' if not curr else 'OFF ❌'}")
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
     if data == "adm:stream":
         await query.answer()
         text, kb = _build_stream_view()
         await _edit_or_send(query, text, kb)
         return
 
-    if data.startswith(("adm:stream_set:", "adm:ads_stream_set:")):
+    if data.startswith("adm:stream_set:"):
         raw_mode = data.split(":")[-1].strip().lower()
         mode = raw_mode if raw_mode in ("webapp", "external", "both") else "both"
         await runtime_config.update_runtime_config({
@@ -770,111 +490,7 @@ async def handle_admin_callback(
         })
         _, short_label, _ = _stream_mode_meta(mode)
         await query.answer(f"Stream Option: {short_label}")
-        if data.startswith("adm:ads_stream_set:"):
-            text, kb = _build_ads_view()
-        else:
-            text, kb = _build_stream_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data == "adm:ads_toggle_miniapp":
-        order = ["both", "webapp", "external"]
-        curr = runtime_config.get_stream_player_mode()
-        nxt = order[(order.index(curr) + 1) % len(order)] if curr in order else "both"
-        await runtime_config.update_runtime_config({
-            "stream_player_mode": nxt,
-            "miniapp_player_enabled": nxt in ("webapp", "both"),
-        })
-        _, short_label, _ = _stream_mode_meta(nxt)
-        await query.answer(f"Stream Option: {short_label}")
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data.startswith("adm:ads_timer:"):
-        delta = int(data.split(":")[-1])
-        new_val = max(0, min(30, runtime_config.get_ads_timer_seconds() + delta))
-        await runtime_config.update_runtime_config({"ads_timer_seconds": new_val})
-        await query.answer("Timer: Instant (0s)" if new_val == 0 else f"Timer: {new_val}s")
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data.startswith("adm:ads_set_t:"):
-        new_val = max(0, min(30, int(data.split(":")[-1])))
-        await runtime_config.update_runtime_config({"ads_timer_seconds": new_val})
-        await query.answer("Timer set to Instant (0s)" if new_val == 0 else f"Timer set to {new_val}s")
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data == "adm:ads_reset_passes":
-        await runtime_config.clear_all_verify_passes()
-        await query.answer("All 12h/24h verify passes cleared ✅", show_alert=True)
-        text, kb = _build_ads_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    # Domain & Ad script codes
-    if data == "adm:codes":
-        runtime_config.clear_pending_admin_input(bot_role, user.id)
-        await query.answer()
-        text, kb = _build_codes_view()
-        await _edit_or_send(query, text, kb)
-        return
-
-    if data.startswith("adm:set_code:"):
-        field = data.split(":", 2)[2]
-        labels = {
-            "gate_base_url": ("🌐 Gate Domain URL", "Send your domain URL, e.g. <code>https://go.onlinemp4.com</code> (or <code>clear</code>):"),
-            "monetag_zone_id": ("📱 Monetag Telegram Mini App Zone", "Paste your Monetag Zone ID (e.g. <code>12508981</code>) OR paste the full <code>&lt;script data-zone='...' data-sdk='...'&gt;</code> tag (or send <code>clear</code>):"),
-            "ad_head_script": ("🔥 Head / Popunder Script", "Paste the <code>&lt;script&gt;...&lt;/script&gt;</code> code for Head / Popunder (or send <code>clear</code>):"),
-            "ad_social_script": ("💬 Social Bar Script", "Paste the Adsterra Social Bar <code>&lt;script&gt;...&lt;/script&gt;</code> code (or send <code>clear</code>):"),
-            "ad_top_html": ("🖼 Top Banner HTML", "Paste your Top Banner HTML/script snippet (or send <code>clear</code>):"),
-            "ad_mid_html": ("📦 Mid Native Banner HTML", "Paste your Native / Mid Banner HTML/script snippet (or send <code>clear</code>):"),
-            "ad_bottom_html": ("⬇️ Bottom / Rail Banner HTML", "Paste your Bottom/Rail Banner HTML/script snippet (or send <code>clear</code>):"),
-            "ad_direct_link": ("🔗 Direct / Smartlink URL", "Paste your Direct Link URL (<code>https://...</code>) or send <code>clear</code>:"),
-        }
-        if field not in labels:
-            await query.answer("Invalid field.", show_alert=True)
-            return
-        title, instruction = labels[field]
-        runtime_config.set_pending_admin_input(bot_role, user.id, "set_code", {"field": field})
-        await query.answer()
-        await _edit_or_send(
-            query,
-            f"<b>{title}</b>\n\n{instruction}\n\n<i>Send /cancel or tap Cancel below to abort.</i>",
-            InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="adm:codes")]]),
-        )
-        return
-
-    if data == "adm:clear_all_codes_ask":
-        await query.answer()
-        await _edit_or_send(
-            query,
-            "⚠️ <b>Clear ALL saved Ad Scripts?</b>\n\n"
-            "This clears Head/Popunder, Social Bar, Top/Mid/Bottom Banners, and Direct Link URL "
-            "(your Gate Domain URL will stay saved).",
-            InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton("✅ Yes, Clear Scripts", callback_data="adm:clear_all_codes_do"),
-                    InlineKeyboardButton("❌ Cancel", callback_data="adm:codes"),
-                ]
-            ]),
-        )
-        return
-
-    if data == "adm:clear_all_codes_do":
-        await runtime_config.update_runtime_config({
-            "ad_head_script": "",
-            "ad_social_script": "",
-            "ad_top_html": "",
-            "ad_mid_html": "",
-            "ad_bottom_html": "",
-            "ad_direct_link": "",
-        })
-        await query.answer("Cleared all ad scripts ✅")
-        text, kb = _build_codes_view()
+        text, kb = _build_stream_view()
         await _edit_or_send(query, text, kb)
         return
 
@@ -884,11 +500,11 @@ async def handle_admin_callback(
         await _edit_or_send(query, text, kb)
         return
 
-    if data == "adm:test":
-        await query.answer()
-        text, kb = await _build_test_view(user.id)
-        await _edit_or_send(query, text, kb)
-        return
+    # Legacy callbacks kept safe (redirect to simplified /admin home)
+    await query.answer()
+    text, kb = _build_home_view()
+    await _edit_or_send(query, text, kb)
+    return
 
 
 async def handle_pending_admin_message(
@@ -993,46 +609,6 @@ async def handle_pending_admin_message(
             await message.reply_text(f"✅ Invite link updated.\n\n{text}", reply_markup=kb, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
         else:
             await message.reply_text("❌ Channel slot no longer exists.")
-        return True
-
-    if action == "set_code":
-        field = extra.get("field", "")
-        runtime_config.clear_pending_admin_input(bot_role, user.id)
-        val = "" if raw_text.lower() == "clear" else raw_text.strip()
-        if field == "gate_base_url" and val:
-            if not val.startswith(("http://", "https://")):
-                val = f"https://{val}"
-            val = val.rstrip("/")
-        if field == "ad_direct_link" and val and not val.startswith(("http://", "https://")):
-            await message.reply_text("❌ Direct Link must start with `https://` or `http://`. Try again from /admin.")
-            return True
-
-        if field == "monetag_zone_id":
-            if not val:
-                await runtime_config.update_runtime_config({"monetag_zone_id": "", "monetag_sdk_fn": ""})
-            else:
-                z_match = re.search(r"data-zone=['\"]?(\d+)['\"]?", val)
-                s_match = re.search(r"data-sdk=['\"]?([A-Za-z0-9_]+)['\"]?", val)
-                zone_val = z_match.group(1) if z_match else val.strip()
-                sdk_val = s_match.group(1) if s_match else (f"show_{zone_val}" if zone_val.isdigit() else "")
-                await runtime_config.update_runtime_config({"monetag_zone_id": zone_val, "monetag_sdk_fn": sdk_val})
-            text, kb = _build_codes_view()
-            await message.reply_text(
-                f"✅ Updated Monetag Mini App SDK!\n\n{text}",
-                reply_markup=kb,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
-            return True
-
-        await runtime_config.update_runtime_config({field: val})
-        text, kb = _build_codes_view()
-        await message.reply_text(
-            f"✅ Updated <code>{_html.escape(field)}</code>!\n\n{text}",
-            reply_markup=kb,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
-        )
         return True
 
     return False

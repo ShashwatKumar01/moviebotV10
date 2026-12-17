@@ -130,6 +130,21 @@
             padding: 1.45rem 1.25rem;
             box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
         }
+        .bottom-gate-card {
+            margin-top: 1rem;
+            transition: border-color 0.25s ease, box-shadow 0.25s ease;
+        }
+        .bottom-gate-card.focus-pulse {
+            border-color: rgba(59, 130, 246, 0.72);
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25), 0 24px 60px rgba(0, 0, 0, 0.55);
+        }
+        .step-hint {
+            margin-top: 0.65rem;
+            text-align: center;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
         .file-head {
             display: flex; align-items: flex-start; gap: 0.95rem; text-align: left; margin-bottom: 1rem;
         }
@@ -238,11 +253,6 @@
 
     <div class="page-shell">
         <main class="main-col">
-            <div class="ad-frame" id="topAdFrame">
-                <span class="ad-label">Sponsored</span>
-                <div class="ad-slot" id="topAdSlot">{{AD_TOP_HTML}}</div>
-            </div>
-
             <section class="gate-card">
                 <div class="file-head">
                     <div class="file-badge-icon">
@@ -259,6 +269,26 @@
                     {{TEST_BADGE}}
                 </div>
 
+                <div id="scrollStepBox" style="{{SCROLL_STEP_STYLE}}">
+                    <button type="button" id="scrollDownBtn" class="action-btn btn-generate" onclick="scrollToGenerateSection()">
+                        <i class="fa-solid fa-angles-down"></i>
+                        <span>Scroll Down to Get File</span>
+                    </button>
+                    <p class="step-hint">Step 1 of 2 • Scroll down below to unlock your Telegram link</p>
+                </div>
+            </section>
+
+            <div class="ad-frame" id="topAdFrame" style="margin-top: 1rem;">
+                <span class="ad-label">Sponsored</span>
+                <div class="ad-slot" id="topAdSlot">{{AD_TOP_HTML}}</div>
+            </div>
+
+            <div class="ad-frame" id="midAdFrame">
+                <span class="ad-label">Sponsored</span>
+                <div class="ad-slot" id="midAdSlot">{{AD_MID_HTML}}</div>
+            </div>
+
+            <section id="bottomGateSection" class="gate-card bottom-gate-card">
                 <div id="stepStartBox" style="{{STEP_START_STYLE}}">
                     <button type="button" id="generateBtn" class="action-btn btn-generate" onclick="startVerification()">
                         <i class="fa-solid fa-bolt"></i>
@@ -297,11 +327,6 @@
                 </div>
 
                 <div id="gateError" class="error-text"></div>
-
-                <div class="ad-frame inner" id="midAdFrame">
-                    <span class="ad-label">Sponsored</span>
-                    <div class="ad-slot" id="midAdSlot">{{AD_MID_HTML}}</div>
-                </div>
             </section>
 
             <div class="ad-frame" id="mobileBottomAdFrame" style="margin-top: 1rem;">
@@ -432,11 +457,21 @@
         }
 
         function showUnlockedLink(botUrl) {
+            const scrollBox = document.getElementById('scrollStepBox');
+            if (scrollBox) scrollBox.style.display = 'none';
             document.getElementById('stepStartBox').style.display = 'none';
             document.getElementById('timerBox').style.display = 'none';
             const btn = document.getElementById('botUnlockBtn');
             btn.href = botUrl;
             document.getElementById('unlockBox').style.display = 'block';
+        }
+
+        function scrollToGenerateSection() {
+            const target = document.getElementById('bottomGateSection') || document.getElementById('stepStartBox');
+            if (!target) return;
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.classList.add('focus-pulse');
+            setTimeout(() => target.classList.remove('focus-pulse'), 1400);
         }
 
         function startVerification() {

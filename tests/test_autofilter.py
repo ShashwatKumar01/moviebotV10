@@ -557,9 +557,11 @@ class TestAutoFilterCore(unittest.TestCase):
 
     def test_media_probe_and_transcode_helpers(self):
         from util.media_probe import (
+            build_subtitle_vtt_cmd,
             build_transcode_cmd,
             detect_mkv_audio_markers,
             parse_ffmpeg_probe_output,
+            rank_sibling_quality_candidates,
         )
 
         sample_stderr = (
@@ -567,27 +569,59 @@ class TestAutoFilterCore(unittest.TestCase):
             "  Duration: 02:28:11.07, start: 0.000000, bitrate: 2623 kb/s\n"
             "  Stream #0:0: Video: av1 (Main), yuv420p(tv), 1920x1080\n"
             "  Stream #0:1(hin): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)\n"
+            "    Metadata:\n"
+            "      title : Hindi Dolby 5.1\n"
+            "  Stream #0:2(eng): Audio: aac (LC), 48000 Hz, stereo, fltp\n"
+            "  Stream #0:3(eng): Subtitle: subrip (default)\n"
+            "  Stream #0:4(hin): Subtitle: hdmv_pgs_subtitle\n"
         )
         parsed = parse_ffmpeg_probe_output(sample_stderr)
         self.assertAlmostEqual(parsed["duration"], 8891.07, places=2)
         self.assertEqual(parsed["video_codec"], "av1")
-        self.assertEqual(parsed["audio_codecs"], ["eac3"])
+        self.assertEqual(parsed["audio_codecs"], ["eac3", "aac"])
         self.assertTrue(parsed["needs_aac"])
+        self.assertEqual(len(parsed["audio_tracks"]), 2)
+        self.assertEqual(parsed["audio_tracks"][0]["lang"], "hin")
+        self.assertIn("Hindi", parsed["audio_tracks"][0]["label"])
+        self.assertEqual(parsed["audio_tracks"][1]["index"], 1)
+        self.assertIn("English", parsed["audio_tracks"][1]["label"])
+        self.assertEqual(len(parsed["subtitle_tracks"]), 2)
+        self.assertTrue(parsed["subtitle_tracks"][0]["text_supported"])
+        self.assertFalse(parsed["subtitle_tracks"][1]["text_supported"])
 
         mkv_header = b"\x1a\x45\xdf\xa3...V_AV1...A_EAC3..."
         mkv_info = detect_mkv_audio_markers(mkv_header)
         self.assertTrue(mkv_info["needs_aac"])
         self.assertEqual(mkv_info["video_codec"], "av1")
 
-        cmd = build_transcode_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", start_sec=120.5)
+        cmd = build_transcode_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", start_sec=120.5, audio_index=1)
         self.assertIn("-noaccurate_seek", cmd)
         self.assertIn("-ss", cmd)
         self.assertIn("120.500", cmd)
+        self.assertIn("0:a:1", cmd)
         self.assertIn("-copyts", cmd)
         self.assertIn("-start_at_zero", cmd)
         self.assertIn("-c:v", cmd)
         self.assertIn("copy", cmd)
         self.assertIn("aac", cmd)
+
+        sub_cmd = build_subtitle_vtt_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", sub_index=2)
+        self.assertIn("0:s:2", sub_cmd)
+        self.assertIn("webvtt", sub_cmd)
+
+        siblings = rank_sibling_quality_candidates(
+            "Ramayana (2026) S01E02 1080p HDRip Hindi.mkv",
+            [
+                {"_id": "fid720", "file_name": "Ramayana (2026) S01E02 720p HDRip Hindi.mkv", "file_size": 1_200_000_000},
+                {"_id": "fid480", "file_name": "Ramayana (2026) S01E02 480p WebRip.mkv", "file_size": 500_000_000},
+                {"_id": "ep1_wrong", "file_name": "Ramayana (2026) S01E01 480p WebRip.mkv", "file_size": 480_000_000},
+            ],
+            current_size=3_900_000_000,
+        )
+        self.assertEqual([s["quality"] for s in siblings], ["1080p", "720p", "480p"])
+        self.assertTrue(siblings[0]["current"])
+        self.assertEqual(siblings[1]["file_id"], "fid720")
+        self.assertEqual(siblings[2]["file_id"], "fid480")
 
     def test_channel_poster_slug_and_markup(self):
         from autofilter_bot.bot.keyboards import generate_getfile_slug
@@ -1319,7 +1353,11 @@ class TestAutoFilterCore(unittest.TestCase):
                 tok_part, gate_data, file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot"
             ))
             self.assertIn("<script>pop()</script>", gate_html_adm)
+            self.assertIn("Scroll Down to Get File", gate_html_adm)
             self.assertIn("Tap to Generate File Link", gate_html_adm)
+            self.assertIn('<div id="scrollStepBox" style="">', gate_html_adm)
+            self.assertLess(gate_html_adm.index('id="scrollStepBox"'), gate_html_adm.index('id="topAdFrame"'))
+            self.assertLess(gate_html_adm.index('id="midAdFrame"'), gate_html_adm.index('id="bottomGateSection"'))
 
             # With 0s Instant mode + ads enabled: ads render on page AND direct go_ link unlocks immediately
             run_sync(runtime_config.update_runtime_config({"ads_timer_seconds": 0}))
@@ -1328,6 +1366,7 @@ class TestAutoFilterCore(unittest.TestCase):
             ))
             self.assertIn("<script>pop()</script>", gate_html_instant)
             self.assertIn("t.me/iMoviesMagic_Bot?start=go_", gate_html_instant)
+            self.assertIn('<div id="scrollStepBox" style="display: none;">', gate_html_instant)
             self.assertIn('<div id="stepStartBox" style="display: none;">', gate_html_instant)
             self.assertIn('<div id="unlockBox" style="display: block;">', gate_html_instant)
 
@@ -1408,18 +1447,22 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertEqual(sec_targets[0]["ref"], -100777666555)
             self.assertEqual(sec_targets[0]["url"], "https://t.me/+SecInvite")
 
-            # Gate domain input normalization
-            runtime_config.set_pending_admin_input("secondary", 555, "set_code", {"field": "gate_base_url"})
-            msg.text = "go.onlinemp4.com/"
-            consumed2 = run_sync(admin_panel.handle_pending_admin_message(client, msg, bot_role="secondary", extra_admins={555}))
-            self.assertTrue(consumed2)
-            self.assertEqual(runtime_config.get_gate_base_url(), "https://go.onlinemp4.com")
+            # Simplified /admin panel keeps Force-Sub, Stream, and Stats without complex Ads submenus
+            home_text, home_kb = admin_panel._build_home_view()
+            flat_cbs = [btn.callback_data for row in home_kb.inline_keyboard for btn in row]
+            self.assertIn("adm:fsub:primary", flat_cbs)
+            self.assertIn("adm:stream", flat_cbs)
+            self.assertIn("adm:stats", flat_cbs)
+            self.assertNotIn("adm:ads", flat_cbs)
+            self.assertNotIn("adm:codes", flat_cbs)
 
-            # Monetag script / zone parsing via /admin
-            runtime_config.set_pending_admin_input("secondary", 555, "set_code", {"field": "monetag_zone_id"})
-            msg.text = "<script src='//libtl.com/sdk.js' data-zone='12508981' data-sdk='show_12508981'></script>"
-            consumed3 = run_sync(admin_panel.handle_pending_admin_message(client, msg, bot_role="secondary", extra_admins={555}))
-            self.assertTrue(consumed3)
+            # Gate domain normalization & Monetag SDK script resolution via runtime_config
+            run_sync(runtime_config.update_runtime_config({
+                "gate_base_url": "go.onlinemp4.com/",
+                "monetag_zone_id": "12508981",
+                "monetag_sdk_fn": "show_12508981",
+            }))
+            self.assertEqual(runtime_config.get_gate_base_url(), "https://go.onlinemp4.com")
             self.assertEqual(runtime_config.get_monetag_zone_id(), "12508981")
             self.assertEqual(runtime_config.get_monetag_sdk_fn(), "show_12508981")
             self.assertIn("data-zone='12508981'", runtime_config.get_monetag_sdk_script())
@@ -1495,6 +1538,11 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertIn("everyPage: false", html_wa)
             self.assertNotIn("miniAppOverlay", html_wa)
             self.assertNotIn("<script>pop()</script>", html_wa)
+            self.assertIn("toggleSmartFullscreen", html_wa)
+            self.assertIn("toggleRotateScreen", html_wa)
+            self.assertIn("audioTrackSelect", html_wa)
+            self.assertIn("subtitleTrackSelect", html_wa)
+            self.assertIn("qualitySelect", html_wa)
 
             # 2. Browser mode (no webapp) injects Adsterra web tags and omits Monetag Mini App SDK
             req_br = SimpleNamespace(
@@ -1543,7 +1591,7 @@ class TestAutoFilterCore(unittest.TestCase):
                 self.assertEqual(runtime_config.get_stream_player_mode(), "webapp")
                 self.assertTrue(runtime_config.is_miniapp_player_enabled())
 
-                query.data = "adm:ads_stream_set:external"
+                query.data = "adm:stream_set:external"
                 await admin_panel.handle_admin_callback(client, query, extra_admins={555})
                 self.assertEqual(runtime_config.get_stream_player_mode(), "external")
                 self.assertFalse(runtime_config.is_miniapp_player_enabled())
@@ -1601,6 +1649,7 @@ class TestAutoFilterCore(unittest.TestCase):
                         requester_user_id=555,
                         file_name="Test.Movie.mkv",
                         file_size=1234567,
+                        reply_to_message_id=987,
                         log_channel=-1001234567,
                         base_url="https://go.onlinemp4.com/",
                         bot_username="iMoviesMagic_Bot",
@@ -1611,6 +1660,7 @@ class TestAutoFilterCore(unittest.TestCase):
                     self.assertEqual(scheduled_delays[0][1], 21600)
                     msg_text = bot_client.send_message.call_args.kwargs["text"]
                     msg_kb = bot_client.send_message.call_args.kwargs["reply_markup"]
+                    self.assertEqual(bot_client.send_message.call_args.kwargs["reply_to_message_id"], 987)
                     self.assertIn("6 hours", msg_text)
                     self.assertIn("&adp=", msg_kb.inline_keyboard[0][0].web_app.url)
                     self.assertTrue(msg_kb.inline_keyboard[0][0].web_app.url.endswith("&webapp=1"))

@@ -189,6 +189,7 @@ async def render_gate_page(
     html_text = html_text.replace("{{CHALLENGE_JSON}}", json.dumps(challenge_token))
     html_text = html_text.replace("{{DIRECT_LINK_JSON}}", json.dumps(direct_link))
     html_text = html_text.replace("{{INSTANT_BOT_JSON}}", json.dumps(instant_bot_url))
+    html_text = html_text.replace("{{SCROLL_STEP_STYLE}}", "display: none;" if instant_bot_url else "")
     html_text = html_text.replace("{{STEP_START_STYLE}}", "display: none;" if instant_bot_url else "")
     html_text = html_text.replace("{{UNLOCK_STYLE}}", "display: block;" if instant_bot_url else "display: none;")
     html_text = html_text.replace("{{INSTANT_BOT_HREF}}", _html.escape(instant_bot_url or "#"))

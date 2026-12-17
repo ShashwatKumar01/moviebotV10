@@ -23,20 +23,24 @@ from server.exceptions import FIleNotFound, InvalidHash
 from zzint import StartTime, __version__
 from util.custom_dl import ByteStreamer
 from util.media_probe import (
+    build_subtitle_vtt_cmd,
     build_transcode_cmd,
     detect_mkv_audio_markers,
+    extract_sibling_lookup_parts,
     get_ffmpeg_exe,
     parse_ffmpeg_probe_output,
+    rank_sibling_quality_candidates,
 )
 from util.range_utils import calculate_range_chunks, select_chunk_size
 from util.time_format import get_readable_time
 from util.render_template import (
+    _resolve_base_url,
     render_gate_page,
     render_home_page,
     render_legal_page,
     render_page,
 )
-from util import ad_gate
+from util import ad_gate, stream_helper
 from util.human_readable import humanbytes
 from info import *
 
@@ -44,6 +48,7 @@ from info import *
 routes = web.RouteTableDef()
 class_cache = {}
 _PROBE_CACHE: dict[int, dict] = {}
+_SUBTITLE_CACHE: dict[tuple[int, int], str] = {}
 
 
 def _extract_id_and_hash(request: web.Request) -> tuple[int, str, bool]:
@@ -287,6 +292,30 @@ async def _get_verified_streamer(msg_id: int, secure_hash: str):
     return index, tg_connect, file_id
 
 
+async def _fetch_sibling_qualities(file_name: str, current_size: int = 0) -> list[dict]:
+    """Query indexed DB siblings for the same title/year/episode across resolutions."""
+    parts = extract_sibling_lookup_parts(file_name or "")
+    q = parts.get("search_query") or ""
+    if not q or len(q) < 2:
+        return []
+    try:
+        from database.ia_filterdb import get_search_batch
+        docs = await asyncio.wait_for(get_search_batch(q, max_results=25), timeout=2.0)
+        ranked = rank_sibling_quality_candidates(file_name, docs or [], current_size=current_size)
+        return [
+            {
+                "quality": item["quality"].upper(),
+                "file_id": item["file_id"],
+                "size": humanbytes(item["file_size"]) if item["file_size"] > 0 else "",
+                "current": bool(item["current"]),
+            }
+            for item in ranked
+        ]
+    except Exception as exc:
+        logging.debug("Sibling quality lookup skipped: %s", exc)
+        return []
+
+
 @routes.get(r"/probe/{path:.+}")
 async def probe_handler(request: web.Request):
     try:
@@ -297,12 +326,25 @@ async def probe_handler(request: web.Request):
         index, tg_connect, file_id = await _get_verified_streamer(msg_id, secure_hash)
         ffmpeg_exe = get_ffmpeg_exe()
         can_transcode = bool(ffmpeg_exe)
+        f_name = getattr(file_id, "file_name", "") or ""
+        f_size = int(getattr(file_id, "file_size", 0) or 0)
 
         cached = _PROBE_CACHE.get(msg_id)
         if cached is not None:
+            qualities = cached.get("qualities")
+            if qualities is None:
+                qualities = await _fetch_sibling_qualities(f_name, current_size=f_size)
+                cached["qualities"] = qualities
             return web.json_response({**cached, "can_transcode": can_transcode})
 
-        info = {"duration": None, "video_codec": "", "audio_codecs": [], "needs_aac": False}
+        info: dict = {
+            "duration": None,
+            "video_codec": "",
+            "audio_codecs": [],
+            "needs_aac": False,
+            "audio_tracks": [],
+            "subtitle_tracks": [],
+        }
 
         if ffmpeg_exe:
             source_url = _local_source_url(request, secure_hash, msg_id)
@@ -353,8 +395,12 @@ async def probe_handler(request: web.Request):
                 if fallback_info.get("audio_codecs"):
                     info["audio_codecs"] = fallback_info["audio_codecs"]
                     info["needs_aac"] = fallback_info["needs_aac"]
+                    info["audio_tracks"] = fallback_info.get("audio_tracks", [])
                 if not info.get("video_codec"):
                     info["video_codec"] = fallback_info.get("video_codec", "")
+
+        qualities = await _fetch_sibling_qualities(f_name, current_size=f_size)
+        info["qualities"] = qualities
 
         if len(_PROBE_CACHE) > 500:
             _PROBE_CACHE.clear()
@@ -368,7 +414,16 @@ async def probe_handler(request: web.Request):
         raise
     except Exception as e:
         logging.warning("probe_handler error: %s", e)
-        return web.json_response({"duration": None, "video_codec": "", "audio_codecs": [], "needs_aac": False, "can_transcode": False})
+        return web.json_response({
+            "duration": None,
+            "video_codec": "",
+            "audio_codecs": [],
+            "needs_aac": False,
+            "audio_tracks": [],
+            "subtitle_tracks": [],
+            "qualities": [],
+            "can_transcode": False,
+        })
 
 
 @routes.get(r"/transcode/{path:.+}", allow_head=True)
@@ -388,6 +443,10 @@ async def transcode_handler(request: web.Request):
             start_sec = max(0.0, float(request.rel_url.query.get("t") or "0"))
         except ValueError:
             start_sec = 0.0
+        try:
+            audio_idx = max(0, min(15, int(request.rel_url.query.get("a") or "0")))
+        except ValueError:
+            audio_idx = 0
 
         headers = {
             "Content-Type": "video/mp4",
@@ -398,7 +457,7 @@ async def transcode_handler(request: web.Request):
             return web.Response(status=200, headers=headers)
 
         source_url = _local_source_url(request, secure_hash, msg_id)
-        cmd = build_transcode_cmd(ffmpeg_exe, source_url, start_sec=start_sec)
+        cmd = build_transcode_cmd(ffmpeg_exe, source_url, start_sec=start_sec, audio_index=audio_idx)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -446,6 +505,143 @@ async def transcode_handler(request: web.Request):
                 await proc.wait()
             except Exception:
                 pass
+
+
+@routes.get(r"/subtitle/{path:.+}", allow_head=True)
+async def subtitle_handler(request: web.Request):
+    proc = None
+    try:
+        msg_id, secure_hash, _ = _extract_id_and_hash(request)
+        if not secure_hash:
+            raise InvalidHash
+        await _get_verified_streamer(msg_id, secure_hash)
+
+        ffmpeg_exe = get_ffmpeg_exe()
+        if not ffmpeg_exe:
+            return web.Response(status=501, text="FFmpeg is not installed on this server.")
+
+        try:
+            sub_idx = max(0, min(30, int(request.rel_url.query.get("s") or "0")))
+        except ValueError:
+            sub_idx = 0
+
+        headers = {
+            "Content-Type": "text/vtt; charset=utf-8",
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "public, max-age=3600",
+        }
+        if request.method == "HEAD":
+            return web.Response(status=200, headers=headers)
+
+        cache_key = (msg_id, sub_idx)
+        cached_vtt = _SUBTITLE_CACHE.get(cache_key)
+        if cached_vtt:
+            return web.Response(text=cached_vtt, headers=headers)
+
+        source_url = _local_source_url(request, secure_hash, msg_id)
+        cmd = build_subtitle_vtt_cmd(ffmpeg_exe, source_url, sub_index=sub_idx)
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=90.0)
+        vtt_text = (stdout_bytes or b"").decode("utf-8", errors="replace").strip()
+        if "WEBVTT" not in vtt_text[:64]:
+            err_msg = (stderr_bytes or b"").decode("utf-8", errors="replace").strip()
+            logging.debug("Subtitle extraction failed for %s track %s: %s", msg_id, sub_idx, err_msg)
+            return web.Response(status=404, text="Unable to extract text subtitle for this track.")
+
+        if len(_SUBTITLE_CACHE) > 80:
+            _SUBTITLE_CACHE.clear()
+        _SUBTITLE_CACHE[cache_key] = vtt_text + "\n"
+        return web.Response(text=_SUBTITLE_CACHE[cache_key], headers=headers)
+    except InvalidHash as e:
+        raise web.HTTPForbidden(text=e.message)
+    except FIleNotFound as e:
+        raise web.HTTPNotFound(text=e.message)
+    except asyncio.TimeoutError:
+        return web.Response(status=504, text="Subtitle extraction timed out for this large file.")
+    except web.HTTPException:
+        raise
+    except Exception as e:
+        logging.warning("subtitle_handler error: %s", e)
+        return web.Response(status=500, text=str(e))
+    finally:
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+
+
+@routes.post(r"/api/switch-quality/{path:.+}")
+async def switch_quality_handler(request: web.Request):
+    try:
+        msg_id, secure_hash, _ = _extract_id_and_hash(request)
+        if not secure_hash:
+            raise InvalidHash
+        await _get_verified_streamer(msg_id, secure_hash)
+
+        body = await request.json()
+        target_fid = str((body or {}).get("file_id") or "").strip()
+        if not target_fid:
+            return web.json_response({"ok": False, "error": "Missing file_id."}, status=400)
+
+        from database.ia_filterdb import get_file_details
+        from util.file_properties import get_hash, get_name
+        files_ = await get_file_details(target_fid)
+        if not files_:
+            return web.json_response({"ok": False, "error": "Selected quality is no longer available."}, status=404)
+        fobj = files_[0]
+
+        log_msg = await stream_helper._send_cached_to_log(
+            LazyPrincessBot,
+            int(LOG_CHANNEL),
+            target_fid,
+            caption=f"🎚 Quality Switch | {getattr(fobj, 'file_name', '')[:160]}",
+        )
+        if not log_msg:
+            return web.json_response({"ok": False, "error": "Unable to prepare stream source."}, status=502)
+
+        new_hash = get_hash(log_msg)
+        new_name = getattr(fobj, "file_name", None) or get_name(log_msg) or "Media File"
+        raw_sz = int(getattr(fobj, "file_size", 0) or 0)
+        sz_str = humanbytes(raw_sz) if raw_sz > 0 else "Unknown"
+        new_token = f"{new_hash}{log_msg.id}"
+        base_url = _resolve_base_url(request)
+        src = urllib.parse.urljoin(base_url, new_token)
+
+        encoded_name = urllib.parse.quote_plus(new_name)
+        is_webapp = bool((body or {}).get("webapp"))
+        adp = str((body or {}).get("adp") or "").strip()
+        watch_qs = f"hash={new_hash}"
+        if adp and ad_gate.verify_stream_ad_token(msg_id, adp):
+            watch_qs += f"&adp={ad_gate.create_stream_ad_token(log_msg.id)}"
+        if is_webapp:
+            watch_qs += "&webapp=1"
+        watch_url = urllib.parse.urljoin(base_url, f"watch/{log_msg.id}/{encoded_name}?{watch_qs}")
+
+        return web.json_response({
+            "ok": True,
+            "file_token": new_token,
+            "src": src,
+            "download_url": src,
+            "probe_url": urllib.parse.urljoin(base_url, f"probe/{new_token}"),
+            "transcode_url": urllib.parse.urljoin(base_url, f"transcode/{new_token}"),
+            "subtitle_url": urllib.parse.urljoin(base_url, f"subtitle/{new_token}"),
+            "watch_url": watch_url,
+            "file_name": new_name,
+            "file_size": sz_str,
+        })
+    except InvalidHash as e:
+        raise web.HTTPForbidden(text=e.message)
+    except FIleNotFound as e:
+        raise web.HTTPNotFound(text=e.message)
+    except Exception as exc:
+        logging.warning("switch_quality_handler error: %s", exc)
+        return web.json_response({"ok": False, "error": "Failed to switch quality."}, status=500)
 
 
 @routes.get(r"/{path:.+}", allow_head=True)

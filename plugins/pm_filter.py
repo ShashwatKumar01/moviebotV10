@@ -47,14 +47,14 @@ from util.human_readable import humanbytes
 
 
 async def _build_secondary_file_buttons(files, user_id: int, chat_id, settings: dict, is_prime: bool, pre: str):
-    """Build single/double-column inline file buttons, routing via 1-Page Ad Gate when active."""
-    use_gate = await ad_gate.should_gate_request(
-        user_id, admin_ids=ADMINS, precomputed_is_prime=is_prime
-    )
+    """Build single/double-column inline file buttons matching Primary Bot UX.
+
+    Instead of turning every search result into an external gate link upfront, keep clean
+    file buttons; tapping a file then prompts `Unlock & Get File` in DM when ad gating is active.
+    """
     is_privileged = (user_id in ADMINS) or bool(is_prime) or (user_id in MY_USERS)
     is_group_or_lz = (user_id in LZURL_PRIME_USERS) or (chat_id in (LAZY_GROUPS or []))
     single_col = bool(settings.get("button"))
-    protect = (pre == "filep")
     bot_uname = str(temp.U_NAME or "").strip().lstrip("@")
 
     btn = []
@@ -62,23 +62,7 @@ async def _build_secondary_file_buttons(files, user_id: int, chat_id, settings: 
         fname = file.file_name
         fsize = get_size(file.file_size)
         fid = file.file_id
-        if use_gate:
-            gate_url = ad_gate.build_gate_url(
-                "file",
-                fid,
-                file_bot_username=bot_uname,
-                user_id=user_id,
-                protect=protect,
-            )
-            row = (
-                [InlineKeyboardButton(text=f"[{fsize}] {fname}", url=gate_url)]
-                if single_col
-                else [
-                    InlineKeyboardButton(text=f"{fname}", url=gate_url),
-                    InlineKeyboardButton(text=f"[{fsize}]", url=gate_url),
-                ]
-            )
-        elif settings.get("url_mode") and not is_privileged and not is_group_or_lz:
+        if settings.get("url_mode") and not is_privileged and not is_group_or_lz:
             bot_url = f"https://telegram.me/{bot_uname}?start=files_{fid}"
             row = (
                 [InlineKeyboardButton(text=f"[{fsize}] {fname}", url=bot_url)]

@@ -50,13 +50,10 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
     title = files.file_name
     size = get_size(files.file_size)
     f_caption = format_file_caption(title, size, files.caption)
-    button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
-    keyboard = InlineKeyboardMarkup([[button]])
     lazy_file = await client.send_cached_media(
         chat_id=user_id,
         file_id=file_id,
         caption=f_caption,
-        reply_markup=keyboard,
         protect_content=protect,
     )
     lzzz = await client.send_message(
@@ -72,6 +69,7 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
         requester_user_id=user_id,
         file_name=title,
         file_size=files.file_size,
+        reply_to_message_id=getattr(lazy_file, "id", None),
         allow_webapp=True,
     )
     return True
@@ -80,6 +78,7 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
 async def _send_all_files_to_user(client, user_id: int, files, protect: bool = False):
     filesarr = []
     sent_stream_items = []
+    bot_uname = str(temp.U_NAME or "").strip().lstrip("@")
     for file in files:
         fid = file.file_id
         files_ = await get_file_details(fid)
@@ -95,8 +94,7 @@ async def _send_all_files_to_user(client, user_id: int, files, protect: bool = F
             caption=f_caption,
             protect_content=protect,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{fid}')],
-                [InlineKeyboardButton('↗️ Share File', url=f'https://t.me/share/url?url=https%3A%2F%2Ft.me%2F{str(temp.U_NAME or "").strip().lstrip("@")}%3Fstart%3Dfiles_{fid}&text=Download%20File')],
+                [InlineKeyboardButton('↗️ Share File', url=f'https://t.me/share/url?url=https%3A%2F%2Ft.me%2F{bot_uname}%3Fstart%3Dfiles_{fid}&text=Download%20File')],
             ]),
         )
         filesarr.append(msg)
@@ -255,7 +253,7 @@ async def send_ad_gate_prompt(client, user_id: int, mention: str, target_type: s
         f"⚡ <b>तेज़ मूवी लिंक{wait_tag}:</b>\n"
         "नीचे दिए गए बटन पर क्लिक करें और तुरंत अपनी मूवी फाइल पाएं!"
     )
-    btn_label = f"🚀 Unlock & Get File ({timer_s}s)" if timer_s > 0 else "🚀 Get Movie File"
+    btn_label = f"🔓 Unlock & Get File ({timer_s}s)" if timer_s > 0 else "🔓 Unlock & Get File"
     await client.send_message(
         chat_id=user_id,
         text=text,
@@ -493,12 +491,9 @@ async def start(client, message):
             pre, file_id = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
             if await _send_single_media_to_user(client, user_id, file_id, protect=(pre in ('filep', 'filesp'))):
                 return
-            button = InlineKeyboardButton('▶ Stream Online', callback_data=f'generate_stream_link:{file_id}')
-            keyboard = InlineKeyboardMarkup([[button]])
             msg = await client.send_cached_media(
                 chat_id=message.from_user.id,
                 file_id=file_id,
-                reply_markup=keyboard,
                 protect_content=True if pre == 'filep' else False,
             )
             filetype = msg.media
@@ -519,6 +514,7 @@ async def start(client, message):
                 requester_user_id=user_id,
                 file_name=title,
                 file_size=getattr(file, "file_size", 0),
+                reply_to_message_id=getattr(msg, "id", None),
                 allow_webapp=True,
             )
             return
