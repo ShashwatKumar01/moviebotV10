@@ -283,6 +283,7 @@ async def create_stream_entry(
         "browser_url": browser_url,
         "miniapp_url": miniapp_url,
         "share_url": share_url,
+        "is_prime": is_prime_user,
     }
 
 
@@ -332,12 +333,18 @@ async def send_stream_post_for_file(
         sz_str = humanbytes(entry["file_size"]) if entry["file_size"] > 0 else ""
         size_line = f"📦 <b>Size:</b> <code>{_html.escape(sz_str)}</code>\n" if sz_str else ""
         hours = max(1, round(delete_after_seconds / 3600))
+        prem_footer = (
+            "\n👑 <i>Ad-free stream &amp; direct download:</i> Explore 👉 /premium Membership"
+            if (not entry.get("is_prime") and runtime_config.is_premium_sales_enabled())
+            else ""
+        )
         text = (
             "🎬 <b>Stream Online Ready!</b>\n\n"
             f"📁 <b>File:</b> <code>{disp_name}</code>\n"
             f"{size_line}\n"
             f"{_stream_hint_line(mode, can_webapp)}"
             f"⏳ <i>This stream post will auto-delete in {hours} hours.</i>"
+            f"{prem_footer}"
         )
 
         send_kwargs: dict[str, Any] = {
@@ -453,6 +460,8 @@ async def send_stream_post_for_files(
                 ])
 
         lines.append(f"\n⏳ <i>This stream post will auto-delete in {hours} hours.</i>")
+        if not any(ent.get("is_prime") for ent in entries) and runtime_config.is_premium_sales_enabled():
+            lines.append("👑 <i>Ad-free stream &amp; direct download:</i> Explore 👉 /premium Membership")
         try:
             msg = await client.send_message(
                 chat_id=int(chat_id),

@@ -1855,6 +1855,7 @@ class TestAutoFilterCore(unittest.TestCase):
                     msg_kb = bot_client.send_message.call_args.kwargs["reply_markup"]
                     self.assertEqual(bot_client.send_message.call_args.kwargs["reply_to_message_id"], 987)
                     self.assertIn("6 hours", msg_text)
+                    self.assertIn("Explore 👉 /premium Membership", msg_text)
                     self.assertIn("&adp=", msg_kb.inline_keyboard[0][0].web_app.url)
                     self.assertTrue(msg_kb.inline_keyboard[0][0].web_app.url.endswith("&webapp=1"))
 
