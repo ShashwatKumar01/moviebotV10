@@ -55,52 +55,6 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
     files_ = await get_file_details(file_id)
     if not files_:
         return False
-
-
-async def complete_verify_and_advance(
-    client,
-    user_id: int,
-    mention: str,
-    target_type: str,
-    target_id: str,
-    *,
-    protect: bool = False,
-) -> None:
-    """Grant 12h verification pass, delete the prompt card, and advance to OnlineMP4 Gate 2 or file delivery."""
-    await runtime_config.grant_verify_pass(user_id)
-    await ad_gate.pop_and_delete_verify_prompt(client, user_id)
-    hrs = runtime_config.get_verify_pass_hours()
-    next_gate = await ad_gate.get_gate_requirement_for_request(user_id, admin_ids=ADMINS)
-    if next_gate == "file" and target_type != "test":
-        await client.send_message(
-            chat_id=user_id,
-            text=(
-                f"✅ <b>Verification Complete!</b>\n\n"
-                f"No more verification will be asked for the next <b>{hrs} hours</b>.\n\n"
-                "<i>Now tap below once to get your movie file link:</i>"
-            ),
-            parse_mode=enums.ParseMode.HTML,
-        )
-        await send_ad_gate_prompt(
-            client,
-            user_id,
-            mention,
-            target_type,
-            target_id,
-            protect=protect,
-            gate_mode="file",
-        )
-        return
-    await client.send_message(
-        chat_id=user_id,
-        text=f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>. Delivering your file now...",
-        parse_mode=enums.ParseMode.HTML,
-    )
-    await deliver_unlocked_token_payload(
-        client,
-        int(user_id),
-        {"target_type": target_type, "target_id": target_id, "protect": protect},
-    )
     files = files_[0]
     title = files.file_name
     size = get_size(files.file_size)
@@ -680,8 +634,22 @@ async def start(client, message):
                 gate_mode=gate_mode,
             )
     else:
+        try:
+            decoded_pre, decoded_fid = ((base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))).decode("ascii")).split("_", 1)
+            if decoded_pre in ("file", "filep", "files", "filesp") and decoded_fid:
+                pre, file_id = decoded_pre, decoded_fid
+        except Exception:
+            pass
         if needs_ad_gate:
-            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "file", file_id, gate_mode=gate_mode)
+            return await send_ad_gate_prompt(
+                client,
+                user_id,
+                message.from_user.mention,
+                "file",
+                file_id,
+                protect=(pre in ('filep', 'filesp')),
+                gate_mode=gate_mode,
+            )
 
     files_ = await get_file_details(file_id)
     if not files_:

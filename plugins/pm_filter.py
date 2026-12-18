@@ -1002,8 +1002,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
         status, tok = await ad_gate.consume_unlock_token(unlock_id, query.from_user.id)
         if status != "ok" or not tok:
             return await query.answer("⏰ Link expired or invalid. Please open the movie link again.", show_alert=True)
-        if is_gv or tok.get("purpose") == "verify" or runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
-            await runtime_config.grant_verify_pass(query.from_user.id)
         try:
             await query.answer("Delivering your file...", show_alert=False)
         except Exception:
@@ -1012,8 +1010,19 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.delete()
         except Exception:
             pass
-        from plugins.commands import deliver_unlocked_token_payload
-        await deliver_unlocked_token_payload(client, query, tok)
+        if is_gv or tok.get("purpose") == "verify":
+            from plugins.commands import complete_verify_and_advance
+            await complete_verify_and_advance(
+                client,
+                query.from_user.id,
+                query.from_user.mention,
+                str(tok.get("target_type") or "file"),
+                str(tok.get("target_id") or ""),
+                protect=bool(tok.get("protect")),
+            )
+        else:
+            from plugins.commands import deliver_unlocked_token_payload
+            await deliver_unlocked_token_payload(client, query, tok)
     elif query.data.startswith("checksub"):
         try:
             if has_auth_channels() and not await is_subscribed(client, query):

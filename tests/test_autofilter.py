@@ -1670,6 +1670,19 @@ class TestAutoFilterCore(unittest.TestCase):
                 self.assertIn("Verify Now", v_kb.inline_keyboard[0][0].text)
                 self.assertNotIn("15s", v_kb.inline_keyboard[0][0].text)
                 self.assertIsNotNone(v_kb.inline_keyboard[0][0].web_app)
+                vc_client.send_cached_media = AsyncMock(return_value=SimpleNamespace(id=777, chat=SimpleNamespace(id=555)))
+                with patch.object(cmd_mod.stream_helper, "send_stream_post_for_file", AsyncMock(return_value=None)), \
+                        patch.object(cmd_mod.stream_helper, "schedule_background_task", lambda c: (c.close() if hasattr(c, "close") else None)):
+                    delivered_ok = run_sync(cmd_mod.deliver_unlocked_token_payload(
+                        vc_client, 555, {"target_type": "file", "target_id": "FID1", "protect": False}
+                    ))
+                    self.assertTrue(delivered_ok)
+                    self.assertEqual(vc_client.send_cached_media.call_count, 1)
+                    cm_kb = vc_client.send_cached_media.call_args.kwargs["reply_markup"]
+                    self.assertEqual(cm_kb.inline_keyboard[-1][0].url, "https://t.me/+1nliFdyUlnc1NmVl")
+                    sent_texts = [c.kwargs.get("text", "") for c in vc_client.send_message.call_args_list]
+                    self.assertFalse(any("not found in database" in t for t in sent_texts))
+
                 run_sync(runtime_config.update_runtime_config({"gate_base_url": ""}))
 
                 # Default Monetag Zone is pre-configured to 12508981 even before /admin save
