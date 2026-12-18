@@ -40,14 +40,16 @@ async def secondary_premium_cb(client: Client, query: CallbackQuery) -> None:
     await handle_premium_callback(client, query, bot_role="secondary", extra_admins=ADMINS)
 
 
-@Client.on_pre_checkout_query()
-async def secondary_pre_checkout(client: Client, query) -> None:
-    await handle_pre_checkout_query(client, query)
+if hasattr(Client, "on_pre_checkout_query"):
+    @Client.on_pre_checkout_query()
+    async def secondary_pre_checkout(client: Client, query) -> None:
+        await handle_pre_checkout_query(client, query)
 
 
-@Client.on_message(filters.successful_payment & filters.private)
-async def secondary_stars_success(client: Client, message: Message) -> None:
-    await handle_successful_payment(client, message)
+if hasattr(filters, "successful_payment"):
+    @Client.on_message(filters.successful_payment & filters.private)
+    async def secondary_stars_success(client: Client, message: Message) -> None:
+        await handle_successful_payment(client, message)
 
 
 @Client.on_message(filters.private & (filters.photo | filters.document | filters.text), group=-2)

@@ -25,15 +25,17 @@ from typing import Any
 
 import aiohttp
 from pyrogram import Client, filters
+from pyrogram import types as pyrogram_types
 from pyrogram.enums import ParseMode
 from pyrogram.errors import RPCError
 from pyrogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    LabeledPrice,
     Message,
 )
+
+LabeledPrice = getattr(pyrogram_types, "LabeledPrice", None)
 
 from util import ad_gate, runtime_config, stream_helper
 
@@ -96,7 +98,7 @@ def is_gateway_configured(gateway_key: str) -> bool:
     if gateway_key == "manual_upi":
         return bool(runtime_config.get_payment_contact("manual_upi_id"))
     if gateway_key == "stars":
-        return True
+        return bool(LabeledPrice is not None and hasattr(Client, "send_invoice"))
     return False
 
 
@@ -1035,6 +1037,9 @@ async def handle_premium_callback(
             return
 
         if gw == "stars":
+            if LabeledPrice is None or not hasattr(client, "send_invoice"):
+                await query.answer("⚠️ Telegram Stars checkout is unavailable on this client build.", show_alert=True)
+                return
             stars_amt = int(plan["stars"])
             await _create_payment_record(
                 pay_ref=pay_ref, user_id=uid, plan_id=pid, plan_label=plan["label"], days=int(plan["days"]),
@@ -1354,13 +1359,15 @@ def register_premium_handlers(app: Client, *, bot_role: str = "primary", extra_a
     async def _premium_cb(client: Client, query: CallbackQuery) -> None:
         await handle_premium_callback(client, query, bot_role=bot_role, extra_admins=extra_admins)
 
-    @app.on_pre_checkout_query()
-    async def _stars_pre_checkout(client: Client, query) -> None:
-        await handle_pre_checkout_query(client, query)
+    if hasattr(app, "on_pre_checkout_query"):
+        @app.on_pre_checkout_query()
+        async def _stars_pre_checkout(client: Client, query) -> None:
+            await handle_pre_checkout_query(client, query)
 
-    @app.on_message(filters.successful_payment & filters.private)
-    async def _stars_success(client: Client, message: Message) -> None:
-        await handle_successful_payment(client, message)
+    if hasattr(filters, "successful_payment"):
+        @app.on_message(filters.successful_payment & filters.private)
+        async def _stars_success(client: Client, message: Message) -> None:
+            await handle_successful_payment(client, message)
 
     @app.on_message(filters.private & (filters.photo | filters.document | filters.text), group=-2)
     async def _proof_capture(client: Client, message: Message) -> None:

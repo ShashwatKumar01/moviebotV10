@@ -2035,6 +2035,9 @@ class TestAutoFilterCore(unittest.TestCase):
                 self.assertNotIn("adsterra", prem_cap.lower())
                 self.assertNotIn("monetag", prem_cap.lower())
 
+                with patch.object(premium_service, "LabeledPrice", None):
+                    self.assertFalse(premium_service.is_gateway_configured("stars"))
+
         asyncio.run(_exercise())
         premium_service._MEM_PAYMENTS.clear()
         runtime_config.reset_runtime_state_for_tests()
