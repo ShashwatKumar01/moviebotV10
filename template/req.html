@@ -1240,8 +1240,8 @@
             }
 
             showCompatBanner(
-                isAppleWebKit ? 'Safari Playback Limit Reached' : 'Black Video Screen? (HEVC / x265 Codec)',
-                'Live browser decode failed or server transcoder is busy. Tap <strong>Safe H.264 360p</strong>, <strong>Open in VLC</strong> / <strong>MX Player</strong>, or <strong>Download</strong>.'
+                isAppleWebKit ? 'Safari Cannot Play This File Format' : 'Black Video Screen? (HEVC / x265 Codec)',
+                'Safari cannot decode this MKV/HEVC stream directly on the server right now. Tap <strong>Safe H.264 360p</strong> in Options, <strong>Open in VLC</strong> / <strong>Outplayer</strong>, or <strong>Direct Download</strong>.'
             );
         }
 
@@ -1783,6 +1783,7 @@
 
                 mediaEl.addEventListener('error', () => {
                     setBufferingIndicator(false);
+                    if (mediaEl.error && mediaEl.error.code === 1) return;
                     handleBlackVideoDetected('error');
                 }, true);
 
@@ -1939,6 +1940,8 @@
             }
         }
 
+        let dlAdShown = false;
+
         function downloadFile() {
             const btn = document.getElementById('directDownloadBtn');
             const targetUrl = (!isVip && dlPageUrl) ? dlPageUrl : rawDownloadUrl;
@@ -1946,7 +1949,8 @@
                 if (btn) btn.disabled = false;
                 openExternalTarget(targetUrl);
             };
-            if (!isVip && !isGraceUser && playerDlAdEnabled && isMiniApp && monetagSdkFn) {
+            if (!dlAdShown && !isVip && !isGraceUser && playerDlAdEnabled && isMiniApp && monetagSdkFn) {
+                dlAdShown = true;
                 if (btn) btn.disabled = true;
                 triggerMonetagInterstitial({ force: true }).finally(proceed);
             } else {

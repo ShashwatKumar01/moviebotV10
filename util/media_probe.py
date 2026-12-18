@@ -357,8 +357,10 @@ def build_hls_segment_cmd(
         "-hide_banner",
         "-loglevel",
         "error",
-        "-ss",
-        f"{safe_start:.3f}",
+    ]
+    if safe_start >= 0.5:
+        cmd.extend(["-ss", f"{safe_start:.3f}"])
+    cmd.extend([
         "-i",
         source_url,
         "-t",
@@ -366,8 +368,8 @@ def build_hls_segment_cmd(
         "-map",
         "0:v:0?",
         "-map",
-        f"0:a:{safe_a}",
-    ]
+        f"0:a:{safe_a}?",
+    ])
     if v_mode == "h264":
         safe_h = max(240, min(720, int(max_height or 480)))
         cmd.extend([

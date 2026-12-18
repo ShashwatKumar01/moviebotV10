@@ -674,7 +674,7 @@ class TestAutoFilterCore(unittest.TestCase):
         )
         self.assertIn("libx264", hls_seg_h264)
         self.assertIn("scale=-2:360:flags=fast_bilinear", hls_seg_h264)
-        self.assertIn("0:a:1", hls_seg_h264)
+        self.assertIn("0:a:1?", hls_seg_h264)
 
         sub_cmd = build_subtitle_vtt_cmd("/usr/bin/ffmpeg", "http://127.0.0.1:8080/AgAD3y89967", sub_index=2)
         self.assertIn("0:s:2", sub_cmd)
@@ -1840,9 +1840,12 @@ class TestAutoFilterCore(unittest.TestCase):
                 headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
                 rel_url=SimpleNamespace(query={"adp": adp_tok}),
             )))
-            self.assertIn("<script>pop()</script>", dl_html)
+            self.assertIn("<div>TOP</div>", dl_html)
+            self.assertNotIn("<script>pop()</script>", dl_html)
             self.assertIn("Download File to Device", dl_html)
             self.assertIn("Join Premium", dl_html)
+            self.assertNotIn("Safari Playback Limit Reached", html_wa)
+            self.assertIn("dlAdShown", html_wa)
             self.assertIn("toggleSmartFullscreen", html_wa)
             self.assertIn("toggleRotateScreen", html_wa)
             self.assertIn("document.documentElement", html_wa)

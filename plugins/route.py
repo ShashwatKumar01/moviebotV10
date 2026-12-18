@@ -892,7 +892,7 @@ async def hls_segment_handler(request: web.Request):
             headers,
             error_text=f"HLS segment {seg_idx} generation failed.",
             acquire_sem=_VIDEO_TRANSCODE_SEM if video_codec_mode == "h264" else None,
-            sem_timeout=15.0,
+            sem_timeout=45.0,
             busy_text="Transcoder busy, please retry.",
         )
     except InvalidHash as e:
