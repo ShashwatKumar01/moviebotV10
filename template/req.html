@@ -604,8 +604,12 @@
                 <div class="action-row">
                     <button type="button" class="action-btn action-btn-primary" id="directDownloadBtn" onclick="downloadFile()">
                         <i class="fa-solid fa-cloud-arrow-down"></i>
-                        <span>Direct Download</span>
+                        <span id="directDlBtnText">Direct Download</span>
                     </button>
+                    <a id="browserDlReadyBtn" href="#" class="action-btn" style="display: none; grid-column: 1 / -1; background: linear-gradient(135deg, #10b981 0%, #059669 100%); box-shadow: 0 6px 18px rgba(16, 185, 129, 0.35);" onclick="return openBrowserDlClick(event);">
+                        <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                        <span>Visit Browser to Download</span>
+                    </a>
                     <button type="button" class="action-btn action-btn-secondary" onclick="copyStreamLink()">
                         <i class="fa-regular fa-copy"></i>
                         <span>Copy URL</span>
@@ -1496,6 +1500,10 @@
                 streamOffset = 0;
                 document.querySelector('.plyr')?.classList.remove('plyr--compat-active');
                 document.getElementById('audioCompatBadge')?.style.setProperty('display', 'none');
+                const dlReadyEl = document.getElementById('browserDlReadyBtn');
+                const dlMainEl = document.getElementById('directDownloadBtn');
+                if (dlReadyEl) dlReadyEl.style.display = 'none';
+                if (dlMainEl) dlMainEl.style.display = 'flex';
 
                 if (isAppleWebKit && isLikelyMkvOrAvi() && hlsUrl && canTranscode) {
                     enableIosHlsMode(0, 'copy', 480, wasPlaying, resumeTime);
@@ -1920,13 +1928,27 @@
         }
 
         function openExternalTarget(url) {
-            if (hasTgWebApp && url.startsWith('https://') && window.Telegram?.WebApp?.openLink) {
+            const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+            if (isMiniApp && url && url.startsWith('https://') && tgApp && typeof tgApp.openLink === 'function') {
                 try {
-                    window.Telegram.WebApp.openLink(url);
-                    return;
+                    tgApp.openLink(url, { try_instant_view: false });
+                    return true;
                 } catch (_) {}
             }
-            window.location.href = url;
+            if (url) {
+                window.location.href = url;
+                return true;
+            }
+            return false;
+        }
+
+        function openBrowserDlClick(ev) {
+            const readyBtn = document.getElementById('browserDlReadyBtn');
+            const targetUrl = (readyBtn && readyBtn.getAttribute('href')) || ((!isVip && dlPageUrl) ? dlPageUrl : rawDownloadUrl);
+            if (!targetUrl || targetUrl === '#') return false;
+            if (ev) ev.preventDefault();
+            openExternalTarget(targetUrl);
+            return false;
         }
 
         function openPremiumBot(ev) {
@@ -1944,14 +1966,25 @@
 
         function downloadFile() {
             const btn = document.getElementById('directDownloadBtn');
+            const btnTxt = document.getElementById('directDlBtnText');
+            const readyBtn = document.getElementById('browserDlReadyBtn');
             const targetUrl = (!isVip && dlPageUrl) ? dlPageUrl : rawDownloadUrl;
             const proceed = () => {
                 if (btn) btn.disabled = false;
+                if (btnTxt) btnTxt.textContent = 'Direct Download';
+                if (readyBtn) {
+                    readyBtn.href = targetUrl;
+                    readyBtn.style.display = 'flex';
+                }
+                if (btn && isMiniApp) {
+                    btn.style.display = 'none';
+                }
                 openExternalTarget(targetUrl);
             };
             if (!dlAdShown && !isVip && !isGraceUser && playerDlAdEnabled && isMiniApp && monetagSdkFn) {
                 dlAdShown = true;
                 if (btn) btn.disabled = true;
+                if (btnTxt) btnTxt.textContent = 'Preparing Download...';
                 triggerMonetagInterstitial({ force: true }).finally(proceed);
             } else {
                 proceed();
