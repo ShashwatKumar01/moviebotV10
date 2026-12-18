@@ -1614,10 +1614,65 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertTrue(runtime_config.is_verify_gate_enabled())
             self.assertTrue(runtime_config.is_file_gate_enabled())
 
-            # File DM copyright warning must NOT include /premium prompt text
+            # File DM copyright warning has no /premium prompt, verify gate has no Join Premium button,
+            # and sent files attach Daily Movie Updates button
+            import sys as _sys
+            fake_cmd_info = MagicMock(
+                ADMINS=[555], LOG_CHANNEL=0, URL="https://go.onlinemp4.com/", BATCH_FILE_CAPTION="",
+                MOVIE_GROUP_USERNAME="Movies", PICS=["x.jpg"],
+            )
+            fake_cmd_utils = MagicMock(
+                get_settings=AsyncMock(return_value={}),
+                get_size=lambda s: f"{s} B",
+                is_subscribed=AsyncMock(return_value=True),
+                has_auth_channels=lambda: False,
+                save_group_settings=AsyncMock(),
+                temp=SimpleNamespace(U_NAME="iMoviesMagic_Bot", B_NAME="Bot", GETALL={}),
+                format_file_caption=lambda t, s, c=None, **kw: f"{t} ({s})",
+                get_seconds=lambda x: 0,
+                get_tutorial=AsyncMock(return_value=""),
+                get_shortlink=AsyncMock(return_value=""),
+            )
+            fake_ia_db = MagicMock(
+                Media=MagicMock(),
+                get_file_details=AsyncMock(return_value=[SimpleNamespace(file_name="Test.mkv", file_size=1024, caption="")]),
+                unpack_new_file_id=lambda fid: (fid, ""),
+            )
+            fake_uc_db = MagicMock(db=MagicMock())
+            with patch.dict(_sys.modules, {
+                "Script": MagicMock(script=MagicMock(START_TXT="Hi")),
+                "info": fake_cmd_info,
+                "utils": fake_cmd_utils,
+                "database.ia_filterdb": fake_ia_db,
+                "database.users_chats_db": fake_uc_db,
+                "database.connections_mdb": MagicMock(active_connection=AsyncMock()),
+                "pyrogram.errors.exceptions": MagicMock(),
+                "pyrogram.errors.exceptions.bad_request_400": MagicMock(MessageTooLong=Exception),
+            }):
+                import importlib.util as _ilu
+                spec = _ilu.spec_from_file_location("test_cmd_mod", "plugins/commands.py")
+                cmd_mod = _ilu.module_from_spec(spec)
+                spec.loader.exec_module(cmd_mod)
+                upd_kb = cmd_mod._build_file_updates_markup()
+                self.assertEqual(upd_kb.inline_keyboard[-1][0].text, "🎬 Daily Movie Updates")
+                self.assertEqual(upd_kb.inline_keyboard[-1][0].url, "https://t.me/+1nliFdyUlnc1NmVl")
+
+                vc_client = MagicMock()
+                vc_client.send_photo = AsyncMock()
+                vc_client.send_message = AsyncMock()
+                run_sync(runtime_config.update_runtime_config({"gate_base_url": "https://go.onlinemp4.com"}))
+                run_sync(cmd_mod.send_ad_gate_prompt(vc_client, 555, "Adm", "file", "FID1", gate_mode="verify"))
+                sent_call = vc_client.send_photo.call_args or vc_client.send_message.call_args
+                v_kb = sent_call.kwargs["reply_markup"]
+                self.assertEqual(len(v_kb.inline_keyboard), 1)
+                self.assertIn("Verify Now", v_kb.inline_keyboard[0][0].text)
+                self.assertIsNotNone(v_kb.inline_keyboard[0][0].web_app)
+                run_sync(runtime_config.update_runtime_config({"gate_base_url": ""}))
+
             with open("plugins/commands.py", "r", encoding="utf-8") as cf:
                 cmd_src = cf.read()
             self.assertNotIn("Tired of ads &amp; auto-delete", cmd_src)
+            self.assertNotIn("Skip Ads Forever", cmd_src)
 
             # Toggle Popunder OFF via /admin callback -> strips ad_head_script while keeping banners
             q_pop = MockCallbackQuery()

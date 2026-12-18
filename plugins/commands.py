@@ -24,6 +24,15 @@ logger = logging.getLogger(__name__)
 
 BATCH_FILES = {}
 
+DAILY_MOVIE_UPDATES_URL = os.getenv("DAILY_MOVIE_UPDATES_URL", "https://t.me/+1nliFdyUlnc1NmVl").strip() or "https://t.me/+1nliFdyUlnc1NmVl"
+DAILY_MOVIE_UPDATES_LABEL = "🎬 Daily Movie Updates"
+
+
+def _build_file_updates_markup(extra_rows: list | None = None) -> InlineKeyboardMarkup:
+    rows = list(extra_rows or [])
+    rows.append([InlineKeyboardButton(DAILY_MOVIE_UPDATES_LABEL, url=DAILY_MOVIE_UPDATES_URL)])
+    return InlineKeyboardMarkup(rows)
+
 
 def _schedule_single_file_cleanup(lazy_file, warn_msg, file_id: str) -> None:
     btnl = [[InlineKeyboardButton("❗ ɢᴇᴛ ꜰɪʟᴇ ᴀɢᴀɪɴ ❗", callback_data=f'delfile#{file_id}')]]
@@ -55,6 +64,7 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
         file_id=file_id,
         caption=f_caption,
         protect_content=protect,
+        reply_markup=_build_file_updates_markup(),
     )
     lzzz = await client.send_message(
         chat_id=user_id,
@@ -94,7 +104,7 @@ async def _send_all_files_to_user(client, user_id: int, files, protect: bool = F
             file_id=fid,
             caption=f_caption,
             protect_content=protect,
-            reply_markup=InlineKeyboardMarkup([
+            reply_markup=_build_file_updates_markup([
                 [InlineKeyboardButton('↗️ Share File', url=f'https://t.me/share/url?url=https%3A%2F%2Ft.me%2F{bot_uname}%3Fstart%3Dfiles_{fid}&text=Download%20File')],
             ]),
         )
@@ -158,6 +168,7 @@ async def _deliver_batch(client, message_or_query, user_id: int, batch_id: str):
                 file_id=msg.get("file_id"),
                 caption=f_caption,
                 protect_content=msg.get('protect', False),
+                reply_markup=_build_file_updates_markup(),
             )
         except FloodWait as e:
             await asyncio.sleep(e.x)
@@ -167,9 +178,8 @@ async def _deliver_batch(client, message_or_query, user_id: int, batch_id: str):
                 file_id=msg.get("file_id"),
                 caption=f_caption,
                 protect_content=msg.get('protect', False),
-                reply_markup=InlineKeyboardMarkup([
+                reply_markup=_build_file_updates_markup([
                     [InlineKeyboardButton('▶ Stream Online', callback_data=f"generate_stream_link:{msg.get('file_id')}")],
-                    [InlineKeyboardButton('📌 ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇꜱ ᴄʜᴀɴɴᴇʟ 📌', url='https://t.me/imoviesmagic')],
                 ]),
             )
         except Exception as e:
@@ -276,7 +286,6 @@ async def send_ad_gate_prompt(
         )
         kb = InlineKeyboardMarkup([
             [verify_btn],
-            [InlineKeyboardButton("👑 Skip Ads Forever — Join Premium", callback_data="prem:home")],
         ])
         verify_banner = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -597,6 +606,7 @@ async def start(client, message):
                 chat_id=message.from_user.id,
                 file_id=file_id,
                 protect_content=True if pre == 'filep' else False,
+                reply_markup=_build_file_updates_markup(),
             )
             filetype = msg.media
             file = getattr(msg, filetype.value)
