@@ -340,6 +340,11 @@ async def get_missing_auth_channels(bot, user_id, check_admin=False):
         if user_id and int(user_id) in {int(x) for x in _ADMINS if str(x).lstrip("-").isdigit()}:
             return []
 
+    if runtime_config.is_fsub_bypass_premium() and user_id:
+        from util.ad_gate import check_user_prime_safe
+        if await check_user_prime_safe(int(user_id)):
+            return []
+
     targets = get_auth_targets()
     if not targets:
         return []
@@ -387,6 +392,9 @@ async def build_auth_channels_markup(bot, missing_targets, retry_payload=None):
         pre = "checksub"
         if retry_payload.startswith("go_"):
             pre = "checksubgo"
+            clean_fid = retry_payload.split("_", 1)[1]
+        elif retry_payload.startswith("gv_"):
+            pre = "checksubgv"
             clean_fid = retry_payload.split("_", 1)[1]
         elif "_" in retry_payload:
             parts = retry_payload.split("_", 1)

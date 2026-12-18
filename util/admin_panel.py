@@ -134,74 +134,237 @@ def _build_stream_view() -> tuple[str, InlineKeyboardMarkup]:
     return text, kb
 
 
+def _fmt_mins_or_secs(seconds: int) -> str:
+    s = max(0, int(seconds))
+    if s >= 60 and s % 60 == 0:
+        return f"{s // 60} min ({s}s)"
+    return f"{s}s"
+
+
 def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
     snap = runtime_config.get_snapshot()
     ads_on = bool(snap.get("ads_enabled"))
     admin_only = bool(snap.get("ads_admin_only"))
     pop_on = runtime_config.is_popunder_enabled()
-    freq = runtime_config.get_ads_frequency()
+    vgate_on = runtime_config.is_verify_gate_enabled()
+    v_timer = runtime_config.get_verify_timer_seconds()
+    v_hours = runtime_config.get_verify_pass_hours()
+    fgate_on = runtime_config.is_file_gate_enabled()
     timer_s = runtime_config.get_ads_timer_seconds()
-    timer_label = "Instant (0s — No Wait)" if timer_s <= 0 else f"{timer_s} seconds"
+    grace_on = runtime_config.is_new_user_grace_enabled()
     web_ads = bool(snap.get("web_ads_enabled"))
     stream_mode, stream_short, _ = _stream_mode_meta()
-
-    freq_desc = {
-        "per_file": "Per File Link (Har file link gate se)",
-        "verify_12h": "12-Hour Verify Pass (12h mein 1 baar)",
-        "verify_24h": "24-Hour Verify Pass (24h mein 1 baar)",
-    }.get(freq, "Per File Link")
+    first_ad = runtime_config.get_player_first_ad_seconds()
+    rep_ad = runtime_config.get_player_repeat_ad_seconds()
 
     text = (
-        "💰 <b>Ads &amp; Mode Controls</b>\n\n"
+        "💰 <b>Ads, Verification &amp; Mode Controls</b>\n\n"
         f"• <b>Master Ads:</b> {'✅ ON' if ads_on else '❌ OFF (Sab ads band — Adsterra + Monetag)'}\n"
         f"• <b>Audience:</b> {'🧪 Admin Test Only' if admin_only else '🌍 All Users (LIVE)'}\n"
-        f"• <b>Popunder (New Ad Tab):</b> {'🔥 ON' if pop_on else '❌ OFF (Sirf Banners)'}\n"
-        f"• <b>Web Stream/DL Ads:</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
-        f"• <b>Gate Mode:</b> {freq_desc}\n"
-        f"• <b>Gate Timer:</b> <code>{timer_label}</code>\n"
+        f"• <b>Popunder:</b> {'🔥 ON' if pop_on else '❌ OFF'} | <b>Web Banners:</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
+        f"• <b>Step-1 Verify Gate ({v_hours}h):</b> {'✅ ON' if vgate_on else '❌ OFF'} (<code>{v_timer}s</code>)\n"
+        f"• <b>Step-2 Quick File Gate:</b> {'✅ ON' if fgate_on else '❌ OFF'} (<code>{timer_s}s</code>)\n"
+        f"• <b>Fresh User Grace:</b> {'✅ ON' if grace_on else '❌ OFF'} "
+        f"(First <code>{runtime_config.get_new_user_free_files()}</code> files / <code>{runtime_config.get_new_user_grace_hours()}h</code>)\n"
+        f"• <b>Stream Monetag:</b> First <code>{_fmt_mins_or_secs(first_ad)}</code> → Repeat <code>{_fmt_mins_or_secs(rep_ad)}</code>\n"
         f"• <b>Stream Option:</b> {stream_short}"
     )
 
     kb = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                f"Master Ads: {'✅ ON' if ads_on else '❌ OFF'}",
-                callback_data="adm:ads_toggle_master",
-            ),
-            InlineKeyboardButton(
-                f"Audience: {'🧪 Admin Test' if admin_only else '🌍 All Users'}",
-                callback_data="adm:ads_toggle_aud",
-            ),
+            InlineKeyboardButton(f"Master Ads: {'✅ ON' if ads_on else '❌ OFF'}", callback_data="adm:ads_toggle_master"),
+            InlineKeyboardButton(f"Audience: {'🧪 Test' if admin_only else '🌍 LIVE'}", callback_data="adm:ads_toggle_aud"),
         ],
         [
-            InlineKeyboardButton(
-                f"🔥 Popunder: {'✅ ON' if pop_on else '❌ OFF'}",
-                callback_data="adm:ads_toggle_pop",
-            ),
-            InlineKeyboardButton(
-                f"Web Stream Ads: {'✅ ON' if web_ads else '❌ OFF'}",
-                callback_data="adm:ads_toggle_web",
-            ),
+            InlineKeyboardButton(f"🔥 Popunder: {'✅ ON' if pop_on else '❌ OFF'}", callback_data="adm:ads_toggle_pop"),
+            InlineKeyboardButton(f"Web Banners: {'✅ ON' if web_ads else '❌ OFF'}", callback_data="adm:ads_toggle_web"),
         ],
         [
-            InlineKeyboardButton(
-                f"Mode: {freq.upper().replace('_', ' ')}",
-                callback_data="adm:ads_cycle_freq",
-            ),
-            InlineKeyboardButton("🔄 Reset Passes", callback_data="adm:ads_reset_passes"),
+            InlineKeyboardButton(f"🔐 12h Verify: {'✅ ON' if vgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_vgate"),
+            InlineKeyboardButton(f"⚡ File Gate: {'✅ ON' if fgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_fgate"),
+        ],
+        [
+            InlineKeyboardButton(f"Verify: {v_hours}h", callback_data="adm:ads_cycle_vh"),
+            InlineKeyboardButton(f"{'✅ ' if v_timer == 10 else ''}V:10s", callback_data="adm:ads_set_vt:10"),
+            InlineKeyboardButton(f"{'✅ ' if v_timer == 15 else ''}V:15s", callback_data="adm:ads_set_vt:15"),
+            InlineKeyboardButton(f"{'✅ ' if v_timer == 20 else ''}V:20s", callback_data="adm:ads_set_vt:20"),
+        ],
+        [
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 0 else ''}File:0s", callback_data="adm:ads_set_t:0"),
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 4 else ''}File:4s", callback_data="adm:ads_set_t:4"),
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 8 else ''}File:8s", callback_data="adm:ads_set_t:8"),
+            InlineKeyboardButton(f"{'✅ ' if timer_s == 10 else ''}File:10s", callback_data="adm:ads_set_t:10"),
+        ],
+        [
+            InlineKeyboardButton(f"🌱 New User Free: {'✅ ON' if grace_on else '❌ OFF'}", callback_data="adm:ads_toggle_grace"),
+            InlineKeyboardButton("⏱ Monetag & DL Timings", callback_data="adm:ads_timings"),
         ],
         _stream_mode_row("adm:ads_stream_set", stream_mode),
         [
-            InlineKeyboardButton(f"{'✅ ' if timer_s == 0 else ''}⚡ 0s", callback_data="adm:ads_set_t:0"),
-            InlineKeyboardButton(f"{'✅ ' if timer_s == 4 else ''}⚡ 4s", callback_data="adm:ads_set_t:4"),
-            InlineKeyboardButton(f"{'✅ ' if timer_s == 8 else ''}⚡ 8s", callback_data="adm:ads_set_t:8"),
-            InlineKeyboardButton(f"{'✅ ' if timer_s == 10 else ''}⚡ 10s", callback_data="adm:ads_set_t:10"),
+            InlineKeyboardButton("🔄 Reset Passes", callback_data="adm:ads_reset_passes"),
+            InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home"),
+        ],
+    ])
+    return text, kb
+
+
+def _build_timings_view() -> tuple[str, InlineKeyboardMarkup]:
+    timed_on = runtime_config.is_player_timed_ad_enabled()
+    first_s = runtime_config.get_player_first_ad_seconds()
+    rep_s = runtime_config.get_player_repeat_ad_seconds()
+    fs_on = runtime_config.is_player_fullscreen_ad_enabled()
+    dl_ad = runtime_config.is_player_download_ad_enabled()
+    dl_page = runtime_config.is_dl_page_enabled()
+
+    text = (
+        "⏱ <b>Monetag Stream &amp; Download Ad Timings</b>\n\n"
+        f"• <b>Timed Stream Ads:</b> {'✅ ON' if timed_on else '❌ OFF'}\n"
+        f"• <b>1st Ad After Video Start:</b> <code>{_fmt_mins_or_secs(first_s)}</code>\n"
+        f"• <b>Repeat Ad Interval:</b> <code>{_fmt_mins_or_secs(rep_s)}</code>\n"
+        f"• <b>Direct Download Click Monetag:</b> {'✅ ON' if dl_ad else '❌ OFF'}\n"
+        f"• <b>OnlineMP4 Adsterra DL Page:</b> {'✅ ON' if dl_page else '❌ OFF'}\n"
+        f"• <b>Fullscreen/Rotate Ad:</b> {'✅ ON' if fs_on else '❌ OFF'}\n\n"
+        "<i>Note: VIP Premium users aur Fresh New Users ko zero Monetag ads dikhte hain.</i>"
+    )
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(f"Timed Ads: {'✅ ON' if timed_on else '❌ OFF'}", callback_data="adm:tm_toggle_timed"),
+            InlineKeyboardButton(f"Fullscreen Ad: {'✅ ON' if fs_on else '❌ OFF'}", callback_data="adm:tm_toggle_fs"),
+        ],
+        [
+            InlineKeyboardButton(f"DL Monetag: {'✅ ON' if dl_ad else '❌ OFF'}", callback_data="adm:tm_toggle_dl"),
+            InlineKeyboardButton(f"OnlineMP4 DL Page: {'✅ ON' if dl_page else '❌ OFF'}", callback_data="adm:tm_toggle_dlpage"),
+        ],
+        [
+            InlineKeyboardButton(f"{'✅ ' if first_s == 180 else ''}1st: 3m", callback_data="adm:tm_set_first:180"),
+            InlineKeyboardButton(f"{'✅ ' if first_s == 300 else ''}1st: 5m", callback_data="adm:tm_set_first:300"),
+            InlineKeyboardButton(f"{'✅ ' if first_s == 600 else ''}1st: 10m", callback_data="adm:tm_set_first:600"),
+            InlineKeyboardButton("✏️ Custom", callback_data="adm:tm_custom_first"),
+        ],
+        [
+            InlineKeyboardButton(f"{'✅ ' if rep_s == 600 else ''}Rep: 10m", callback_data="adm:tm_set_rep:600"),
+            InlineKeyboardButton(f"{'✅ ' if rep_s == 900 else ''}Rep: 15m", callback_data="adm:tm_set_rep:900"),
+            InlineKeyboardButton(f"{'✅ ' if rep_s == 1800 else ''}Rep: 30m", callback_data="adm:tm_set_rep:1800"),
+            InlineKeyboardButton("✏️ Custom", callback_data="adm:tm_custom_rep"),
+        ],
+        [
+            InlineKeyboardButton("🔙 Back to Ads", callback_data="adm:ads"),
+            InlineKeyboardButton("🏠 /admin", callback_data="adm:home"),
+        ],
+    ])
+    return text, kb
+
+
+def _build_prem_admin_view() -> tuple[str, InlineKeyboardMarkup]:
+    sales_on = runtime_config.is_premium_sales_enabled()
+    fsub_bypass = runtime_config.is_fsub_bypass_premium()
+    plans = runtime_config.get_premium_plans(enabled_only=False)
+    active_cnt = sum(1 for p in plans if p.get("enabled", True))
+    methods = runtime_config.get_pay_methods()
+    enabled_gws = sum(1 for v in methods.values() if v)
+    sup = runtime_config.get_payment_contact("support_username", "Not Set")
+
+    text = (
+        "👑 <b>Premium Plans &amp; Payments</b>\n\n"
+        f"• <b>Premium Checkout (/premium):</b> {'✅ ON' if sales_on else '❌ OFF'}\n"
+        f"• <b>VIP Force-Sub Bypass:</b> {'✅ Bypassed (VIP)' if fsub_bypass else '❌ Checked'}\n"
+        f"• <b>Configured Plans:</b> <code>{active_cnt}/{len(plans)} active</code>\n"
+        f"• <b>Payment Gateways Enabled:</b> <code>{enabled_gws}/{len(methods)}</code>\n"
+        f"• <b>Support Handle:</b> <code>@{_html.escape(sup.lstrip('@'))}</code>"
+    )
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(f"Premium Sales: {'✅ ON' if sales_on else '❌ OFF'}", callback_data="adm:prem_toggle_sales"),
+            InlineKeyboardButton(f"VIP Force-Sub Bypass: {'✅ ON' if fsub_bypass else '❌ OFF'}", callback_data="adm:prem_toggle_fsub"),
+        ],
+        [
+            InlineKeyboardButton("📦 Manage Plans (Prices/ON-OFF)", callback_data="adm:prem_plans"),
+            InlineKeyboardButton("💳 Payment Gateways", callback_data="adm:prem_gws"),
+        ],
+        [
+            InlineKeyboardButton("✏️ Set Support @", callback_data="adm:prem_set_support"),
+            InlineKeyboardButton("✏️ Set Manual UPI", callback_data="adm:prem_set_upi"),
         ],
         [
             InlineKeyboardButton("🔙 Back to /admin", callback_data="adm:home"),
         ],
     ])
     return text, kb
+
+
+def _build_prem_plans_view() -> tuple[str, InlineKeyboardMarkup]:
+    plans = runtime_config.get_premium_plans(enabled_only=False)
+    lines = ["📦 <b>Manage /premium VIP Plans</b>\n", "<i>Tap any plan below to toggle ON/OFF, edit price/days, or delete:</i>\n"]
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, p in enumerate(plans):
+        st = "✅" if p.get("enabled", True) else "❌"
+        lines.append(
+            f"{st} <b>{_html.escape(p['label'])}</b> — <code>₹{p['price_inr']}</code> | "
+            f"<code>{p['days']}d</code> | <code>{p['stars']}⭐</code> | <code>${p['price_usd']}</code>"
+        )
+        rows.append([InlineKeyboardButton(f"{st} {p['label']} — ₹{p['price_inr']}", callback_data=f"adm:plan_view:{idx}")])
+    rows.append([
+        InlineKeyboardButton("➕ Add Plan", callback_data="adm:plan_add"),
+        InlineKeyboardButton("🔙 Back", callback_data="adm:prem"),
+    ])
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+def _build_prem_single_plan_view(idx: int) -> tuple[str, InlineKeyboardMarkup]:
+    plans = runtime_config.get_premium_plans(enabled_only=False)
+    if idx < 0 or idx >= len(plans):
+        return _build_prem_plans_view()
+    p = plans[idx]
+    st = "✅ Active" if p.get("enabled", True) else "❌ Disabled"
+    text = (
+        f"⚙️ <b>Edit Plan #{idx + 1}</b>\n\n"
+        f"• <b>Label:</b> {_html.escape(p['label'])}\n"
+        f"• <b>Status:</b> {st}\n"
+        f"• <b>Duration:</b> <code>{p['days']} days</code>\n"
+        f"• <b>INR Price:</b> <code>₹{p['price_inr']}</code>\n"
+        f"• <b>Telegram Stars:</b> <code>{p['stars']} ⭐</code>\n"
+        f"• <b>USD (PayPal/Crypto):</b> <code>${p['price_usd']}</code>"
+    )
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(f"{'❌ Turn OFF' if p.get('enabled', True) else '✅ Turn ON'}", callback_data=f"adm:plan_tog:{idx}"),
+            InlineKeyboardButton("✏️ Edit Price/Days", callback_data=f"adm:plan_edit:{idx}"),
+        ],
+        [
+            InlineKeyboardButton("🗑 Delete Plan", callback_data=f"adm:plan_del:{idx}"),
+            InlineKeyboardButton("🔙 All Plans", callback_data="adm:prem_plans"),
+        ],
+    ])
+    return text, kb
+
+
+def _build_prem_gws_view() -> tuple[str, InlineKeyboardMarkup]:
+    from util import premium_service
+    m = runtime_config.get_pay_methods()
+    labels = [
+        ("razorpay_qr", "📱 Razorpay UPI QR"),
+        ("razorpay_link", "🔗 Razorpay Link"),
+        ("stars", "⭐ Telegram Stars"),
+        ("paypal", "🅿️ PayPal (USD)"),
+        ("crypto", "🪙 Crypto (USDT/TON)"),
+        ("manual_upi", "⚡ Manual UPI"),
+    ]
+    lines = ["💳 <b>Payment Gateway Toggles</b>\n"]
+    rows: list[list[InlineKeyboardButton]] = []
+    cur: list[InlineKeyboardButton] = []
+    for k, lbl in labels:
+        on = bool(m.get(k, True))
+        ready = premium_service.is_gateway_configured(k)
+        status_note = "✅ Live" if (on and ready) else ("⚙️ Needs Keys/ID" if on else "❌ OFF")
+        lines.append(f"• <b>{lbl}:</b> {status_note}")
+        cur.append(InlineKeyboardButton(f"{'✅' if on else '❌'} {lbl}", callback_data=f"adm:gw_tog:{k}"))
+        if len(cur) == 2:
+            rows.append(cur)
+            cur = []
+    if cur:
+        rows.append(cur)
+    rows.append([InlineKeyboardButton("🔙 Back to Premium", callback_data="adm:prem")])
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
 
 
 def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
@@ -223,16 +386,17 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
 
     pri_tag = "Live DB" if pri_ovr else "Env"
     sec_tag = "Live DB" if sec_ovr else "Env"
+    sales_lbl = "✅ ON" if runtime_config.is_premium_sales_enabled() else "❌ OFF"
 
     text = (
         "🛠 <b>iMovies Admin Control Center</b>\n\n"
         f"📢 <b>Primary Force-Sub:</b> <code>{len(pri_list)}</code> ch ({pri_tag})\n"
         f"📢 <b>Secondary Force-Sub:</b> <code>{len(sec_list)}</code> ch ({sec_tag})\n"
-        f"👮 <b>Force-Sub on Admins:</b> {fsub_admins}\n\n"
+        f"👮 <b>Force-Sub Admins:</b> {fsub_admins} | 👑 <b>VIP Bypass:</b> {'✅ ON' if runtime_config.is_fsub_bypass_premium() else '❌ OFF'}\n\n"
         f"💰 <b>Ads Status:</b> {ads_status}\n"
-        f"🔥 <b>Popunder:</b> {'✅ ON' if pop_on else '❌ OFF'} | "
-        f"⏱ <b>Timer:</b> <code>{runtime_config.get_ads_timer_seconds()}s</code>\n"
-        f"📺 <b>Stream Player:</b> {stream_short}"
+        f"🔐 <b>Verify Gate ({runtime_config.get_verify_pass_hours()}h):</b> {'✅ ON' if runtime_config.is_verify_gate_enabled() else '❌ OFF'} (<code>{runtime_config.get_verify_timer_seconds()}s</code>) | "
+        f"🔥 <b>Pop:</b> {'✅' if pop_on else '❌'} | ⏱ <b>File:</b> <code>{runtime_config.get_ads_timer_seconds()}s</code>\n"
+        f"👑 <b>Premium Sales:</b> {sales_lbl} | 📺 <b>Stream:</b> {stream_short}"
     )
 
     kb = InlineKeyboardMarkup([
@@ -241,14 +405,15 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton("📢 Secondary Force-Sub", callback_data="adm:fsub:secondary"),
         ],
         [
-            InlineKeyboardButton("💰 Ads & Mode Controls", callback_data="adm:ads"),
+            InlineKeyboardButton("💰 Ads, Verify & Timings", callback_data="adm:ads"),
+            InlineKeyboardButton("👑 Premium Plans & Pay", callback_data="adm:prem"),
+        ],
+        [
             InlineKeyboardButton(f"📺 Stream: {stream_short}", callback_data="adm:stream"),
-        ],
-        [
             InlineKeyboardButton("📊 Live Bot Stats", callback_data="adm:stats"),
-            InlineKeyboardButton("🔄 Refresh", callback_data="adm:home"),
         ],
         [
+            InlineKeyboardButton("🔄 Refresh", callback_data="adm:home"),
             InlineKeyboardButton("🗑 Close", callback_data="adm:close"),
         ],
     ])
@@ -618,11 +783,236 @@ async def handle_admin_callback(
         return
 
     if data.startswith("adm:ads_set_t:"):
-        new_val = max(0, min(30, int(data.split(":")[-1])))
+        new_val = max(0, min(60, int(data.split(":")[-1])))
         await runtime_config.update_runtime_config({"ads_timer_seconds": new_val})
-        await query.answer("Timer: 0s (Instant)" if new_val == 0 else f"Timer: {new_val}s")
+        await query.answer("File Gate: 0s (Instant)" if new_val == 0 else f"File Gate: {new_val}s")
         text, kb = _build_ads_view()
         await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_toggle_vgate":
+        curr = runtime_config.is_verify_gate_enabled()
+        await runtime_config.update_runtime_config({"verify_gate_enabled": not curr})
+        await query.answer(f"12h Verify Gate: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_toggle_fgate":
+        curr = runtime_config.is_file_gate_enabled()
+        await runtime_config.update_runtime_config({"file_gate_enabled": not curr})
+        await query.answer(f"Quick File Gate: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_toggle_grace":
+        curr = runtime_config.is_new_user_grace_enabled()
+        await runtime_config.update_runtime_config({"new_user_grace_enabled": not curr})
+        await query.answer(f"Fresh User Grace: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_cycle_vh":
+        curr = runtime_config.get_verify_pass_hours()
+        nxt = 24 if curr == 12 else 12
+        await runtime_config.update_runtime_config({"verify_pass_hours": nxt})
+        await query.answer(f"Verify Validity: {nxt} Hours")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:ads_set_vt:"):
+        new_val = max(3, min(120, int(data.split(":")[-1])))
+        await runtime_config.update_runtime_config({"verify_timer_seconds": new_val})
+        await query.answer(f"Verify Timer: {new_val}s")
+        text, kb = _build_ads_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:ads_timings":
+        await query.answer()
+        text, kb = _build_timings_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:tm_toggle_timed":
+        curr = runtime_config.is_player_timed_ad_enabled()
+        await runtime_config.update_runtime_config({"player_timed_ad_enabled": not curr})
+        await query.answer(f"Timed Stream Ads: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_timings_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:tm_toggle_fs":
+        curr = runtime_config.is_player_fullscreen_ad_enabled()
+        await runtime_config.update_runtime_config({"player_fullscreen_ad_enabled": not curr})
+        await query.answer(f"Fullscreen/Rotate Ad: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_timings_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:tm_toggle_dl":
+        curr = runtime_config.is_player_download_ad_enabled()
+        await runtime_config.update_runtime_config({"player_download_ad_enabled": not curr})
+        await query.answer(f"Download Click Monetag: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_timings_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:tm_toggle_dlpage":
+        curr = runtime_config.is_dl_page_enabled()
+        await runtime_config.update_runtime_config({"dl_page_enabled": not curr})
+        await query.answer(f"OnlineMP4 DL Page: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_timings_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:tm_set_first:"):
+        sec = max(10, min(3600, int(data.split(":")[-1])))
+        await runtime_config.update_runtime_config({"player_first_ad_seconds": sec})
+        await query.answer(f"1st Stream Ad: {_fmt_mins_or_secs(sec)}")
+        text, kb = _build_timings_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:tm_set_rep:"):
+        sec = max(30, min(7200, int(data.split(":")[-1])))
+        await runtime_config.update_runtime_config({"player_repeat_ad_seconds": sec})
+        await query.answer(f"Repeat Interval: {_fmt_mins_or_secs(sec)}")
+        text, kb = _build_timings_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data in ("adm:tm_custom_first", "adm:tm_custom_rep"):
+        field = "player_first_ad_seconds" if data == "adm:tm_custom_first" else "player_repeat_ad_seconds"
+        runtime_config.set_pending_admin_input(bot_role, user.id, "tm_custom", {"field": field})
+        await query.answer()
+        await _edit_or_send(
+            query,
+            "⏱ <b>Set Custom Stream Ad Delay</b>\n\nSend time in seconds or minutes (e.g. <code>300</code> or <code>5m</code> or <code>15m</code>).\n<i>Send /cancel to abort.</i>",
+            InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="adm:ads_timings")]]),
+        )
+        return
+
+    if data == "adm:prem":
+        await query.answer()
+        text, kb = _build_prem_admin_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:prem_toggle_sales":
+        curr = runtime_config.is_premium_sales_enabled()
+        await runtime_config.update_runtime_config({"premium_sales_enabled": not curr})
+        await query.answer(f"Premium Sales: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_prem_admin_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:prem_toggle_fsub":
+        curr = runtime_config.is_fsub_bypass_premium()
+        await runtime_config.update_runtime_config({"fsub_bypass_premium": not curr})
+        await query.answer(f"VIP Force-Sub Bypass: {'ON ✅' if not curr else 'OFF ❌'}")
+        text, kb = _build_prem_admin_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data == "adm:prem_plans":
+        await query.answer()
+        text, kb = _build_prem_plans_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:plan_view:"):
+        idx = int(data.split(":")[-1])
+        await query.answer()
+        text, kb = _build_prem_single_plan_view(idx)
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:plan_tog:"):
+        idx = int(data.split(":")[-1])
+        plans = runtime_config.get_premium_plans(enabled_only=False)
+        if 0 <= idx < len(plans):
+            plans[idx]["enabled"] = not bool(plans[idx].get("enabled", True))
+            await runtime_config.update_runtime_config({"premium_plans": plans})
+            await query.answer(f"Plan {'Enabled ✅' if plans[idx]['enabled'] else 'Disabled ❌'}")
+        text, kb = _build_prem_single_plan_view(idx)
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:plan_del:"):
+        idx = int(data.split(":")[-1])
+        plans = runtime_config.get_premium_plans(enabled_only=False)
+        if len(plans) <= 1:
+            await query.answer("At least 1 plan must remain.", show_alert=True)
+            return
+        if 0 <= idx < len(plans):
+            plans.pop(idx)
+            await runtime_config.update_runtime_config({"premium_plans": plans})
+            await query.answer("Plan deleted ✅")
+        text, kb = _build_prem_plans_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:plan_edit:"):
+        idx = int(data.split(":")[-1])
+        plans = runtime_config.get_premium_plans(enabled_only=False)
+        if 0 <= idx < len(plans):
+            p = plans[idx]
+            runtime_config.set_pending_admin_input(bot_role, user.id, "plan_edit", {"index": idx})
+            await query.answer()
+            await _edit_or_send(
+                query,
+                f"✏️ <b>Edit Plan: {_html.escape(p['label'])}</b>\n\n"
+                "Send updated values separated by <code>|</code>:\n"
+                "<code>Label | Days | Price_INR | Stars | Price_USD</code>\n\n"
+                "Example:\n<code>1 Month VIP | 30 | 30 | 25 | 0.50</code>\n\n<i>Send /cancel to abort.</i>",
+                InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data=f"adm:plan_view:{idx}")]]),
+            )
+        return
+
+    if data == "adm:plan_add":
+        runtime_config.set_pending_admin_input(bot_role, user.id, "plan_add", {})
+        await query.answer()
+        await _edit_or_send(
+            query,
+            "➕ <b>Add New VIP Plan</b>\n\n"
+            "Send new plan details separated by <code>|</code>:\n"
+            "<code>Label | Days | Price_INR | Stars | Price_USD</code>\n\n"
+            "Example:\n<code>2 Months VIP | 60 | 55 | 45 | 0.80</code>\n\n<i>Send /cancel to abort.</i>",
+            InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="adm:prem_plans")]]),
+        )
+        return
+
+    if data == "adm:prem_gws":
+        await query.answer()
+        text, kb = _build_prem_gws_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data.startswith("adm:gw_tog:"):
+        gw = data.split(":", 2)[2].strip()
+        methods = runtime_config.get_pay_methods()
+        if gw in methods:
+            methods[gw] = not bool(methods[gw])
+            await runtime_config.update_runtime_config({"pay_methods": methods})
+            await query.answer(f"{gw}: {'ON ✅' if methods[gw] else 'OFF ❌'}")
+        text, kb = _build_prem_gws_view()
+        await _edit_or_send(query, text, kb)
+        return
+
+    if data in ("adm:prem_set_support", "adm:prem_set_upi"):
+        field = "support_username" if data == "adm:prem_set_support" else "manual_upi_id"
+        runtime_config.set_pending_admin_input(bot_role, user.id, "prem_contact", {"field": field})
+        await query.answer()
+        hint = "Send Support @username (without or with @):" if field == "support_username" else "Send UPI VPA | Payee Name (e.g. <code>myupi@okaxis | iMovies</code>):"
+        await _edit_or_send(
+            query,
+            f"✏️ <b>Update Payment Setting</b>\n\n{hint}\n<i>Send /cancel to abort.</i>",
+            InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="adm:prem")]]),
+        )
         return
 
     if data == "adm:stream":
@@ -762,6 +1152,67 @@ async def handle_pending_admin_message(
             await message.reply_text(f"✅ Invite link updated.\n\n{text}", reply_markup=kb, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
         else:
             await message.reply_text("❌ Channel slot no longer exists.")
+        return True
+
+    if action == "tm_custom":
+        field = extra.get("field", "player_first_ad_seconds")
+        runtime_config.clear_pending_admin_input(bot_role, user.id)
+        s_txt = raw_text.lower().replace(" ", "")
+        try:
+            sec = int(s_txt[:-1]) * 60 if s_txt.endswith("m") else int(s_txt.rstrip("s"))
+        except ValueError:
+            await message.reply_text("❌ Invalid duration. Example: <code>5m</code> or <code>300</code>.", parse_mode=ParseMode.HTML)
+            return True
+        await runtime_config.update_runtime_config({field: sec})
+        text, kb = _build_timings_view()
+        await message.reply_text(f"✅ Updated timing!\n\n{text}", reply_markup=kb, parse_mode=ParseMode.HTML)
+        return True
+
+    if action in ("plan_edit", "plan_add"):
+        runtime_config.clear_pending_admin_input(bot_role, user.id)
+        parts = [p.strip() for p in raw_text.split("|")]
+        if len(parts) < 3:
+            await message.reply_text("❌ Use format: <code>Label | Days | INR | Stars | USD</code>", parse_mode=ParseMode.HTML)
+            return True
+        try:
+            label = parts[0][:40] or "VIP Plan"
+            days = max(1, min(3650, int(parts[1])))
+            price_inr = max(1, int(round(float(parts[2]))))
+            stars = int(parts[3]) if len(parts) > 3 and parts[3].strip().isdigit() else max(1, int(price_inr * 0.8))
+            price_usd = round(float(parts[4]), 2) if len(parts) > 4 else max(0.2, round(price_inr / 80.0, 2))
+        except Exception:
+            await message.reply_text("❌ Invalid numbers. Example: <code>1 Month VIP | 30 | 30 | 25 | 0.50</code>", parse_mode=ParseMode.HTML)
+            return True
+        plans = runtime_config.get_premium_plans(enabled_only=False)
+        if action == "plan_edit":
+            idx = int(extra.get("index", -1))
+            if 0 <= idx < len(plans):
+                plans[idx].update({"label": label, "days": days, "price_inr": price_inr, "stars": stars, "price_usd": price_usd})
+                await runtime_config.update_runtime_config({"premium_plans": plans})
+                text, kb = _build_prem_single_plan_view(idx)
+                await message.reply_text(f"✅ Plan updated!\n\n{text}", reply_markup=kb, parse_mode=ParseMode.HTML)
+                return True
+        else:
+            import re as _re
+            base_slug = _re.sub(r"[^a-z0-9]", "", label.lower())[:10] or f"p{days}d"
+            pid = f"{base_slug}_{len(plans) + 1}"
+            plans.append({"plan_id": pid, "label": label, "days": days, "price_inr": price_inr, "stars": stars, "price_usd": price_usd, "enabled": True})
+            await runtime_config.update_runtime_config({"premium_plans": plans})
+            text, kb = _build_prem_plans_view()
+            await message.reply_text(f"✅ Added new plan!\n\n{text}", reply_markup=kb, parse_mode=ParseMode.HTML)
+            return True
+
+    if action == "prem_contact":
+        field = extra.get("field", "support_username")
+        runtime_config.clear_pending_admin_input(bot_role, user.id)
+        if field == "manual_upi_id" and "|" in raw_text:
+            vpa, name = [x.strip() for x in raw_text.split("|", 1)]
+            await runtime_config.update_runtime_config({"manual_upi_id": vpa, "manual_upi_name": name})
+        else:
+            val = raw_text.lstrip("@") if field == "support_username" else raw_text
+            await runtime_config.update_runtime_config({field: val})
+        text, kb = _build_prem_admin_view()
+        await message.reply_text(f"✅ Saved!\n\n{text}", reply_markup=kb, parse_mode=ParseMode.HTML)
         return True
 
     return False

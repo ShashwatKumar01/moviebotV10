@@ -55,7 +55,33 @@ def _resolve_base_url(request=None) -> str:
     return URL
 
 
-async def _should_show_web_ads(msg_id: int | None, request=None) -> bool:
+def _resolve_entitlement_flags(msg_id: int | None, request=None) -> tuple[bool, bool]:
+    """Return `(is_vip, is_fresh_grace)` verified via HMAC query tokens."""
+    if request is None or msg_id is None:
+        return False, False
+    q = request.rel_url.query
+    noad_tok = (q.get("noad") or "").strip()
+    grace_tok = (q.get("grace") or "").strip()
+    is_vip = ad_gate.verify_stream_privilege_token(msg_id, "noad", noad_tok)
+    is_grace = (not is_vip) and ad_gate.verify_stream_privilege_token(msg_id, "grace", grace_tok)
+    return is_vip, is_grace
+
+
+def _resolve_file_bot_username() -> str:
+    try:
+        from utils import temp
+        u = str(getattr(temp, "U_NAME", "") or "").strip().lstrip("@")
+        if u:
+            return u
+    except Exception:
+        pass
+    import os
+    return (os.environ.get("FILE_BOT_USERNAME") or "iMoviesMagic_Bot").strip().lstrip("@")
+
+
+async def _should_show_web_ads(msg_id: int | None, request=None, *, is_vip: bool = False) -> bool:
+    if is_vip:
+        return False
     await runtime_config.load_runtime_config()
     if not runtime_config.is_ads_enabled() or not runtime_config.is_web_ads_enabled():
         return False
@@ -132,43 +158,52 @@ async def render_gate_page(
     file_name: str,
     file_size: str,
     file_bot_username: str,
+    mode: str | None = None,
 ) -> str:
-    """Render the single-page Ad Gate (`/f/<token>`)."""
+    """Render the single-page Gate (`/f/<token>` quick gate OR `/verify/<token>` 12h verification)."""
     await runtime_config.load_runtime_config()
     ads_on = runtime_config.is_ads_enabled()
     admin_only = runtime_config.is_ads_admin_only()
     is_preview = bool(gate_data.get("x"))
     caller_uid = int(gate_data.get("u") or 0)
+    gate_mode = "verify" if ((mode or gate_data.get("m") or "").strip().lower() == "verify") else "file"
 
     is_admin_caller = False
+    is_prime_caller = False
+    is_grace_caller = False
     if caller_uid:
         try:
             from util.admin_panel import is_admin_user
             is_admin_caller = is_admin_user(caller_uid)
         except Exception:
             is_admin_caller = False
+        is_prime_caller = await ad_gate.check_user_prime_safe(caller_uid)
+        if not is_prime_caller:
+            is_grace_caller = await runtime_config.is_fresh_grace_user(caller_uid)
 
     # Decide if ad scripts should render on this gate load
-    if not ads_on:
+    if not ads_on or is_prime_caller:
         include_ads = False
     elif admin_only:
         include_ads = bool(is_preview or is_admin_caller)
     else:
-        include_ads = True
+        include_ads = not is_grace_caller
 
-    timer_s = runtime_config.get_ads_timer_seconds()
+    timer_s = runtime_config.get_verify_timer_seconds() if gate_mode == "verify" else runtime_config.get_ads_timer_seconds()
+    verify_hours = runtime_config.get_verify_pass_hours()
     snippets = runtime_config.get_ad_snippets()
     direct_link = snippets.get("ad_direct_link", "") if include_ads else ""
 
+    safe_bot = (file_bot_username or _resolve_file_bot_username() or "iMoviesMagic_Bot").strip().lstrip("@")
     instant_bot_url = ""
     challenge_token = ""
-    if not include_ads or timer_s <= 0:
-        # Either ads are disabled/bypassed OR timer is 0s (Instant mode):
-        # render direct `Open in Bot & Get File` CTA immediately with zero countdown wait.
+    if not include_ads:
+        # Ads disabled or user is VIP/Fresh-Grace/non-admin in test mode -> instant unlock
         unlock_id = await ad_gate.mint_unlock_token(gate_data)
-        safe_bot = (file_bot_username or "iMoviesMagic_Bot").strip().lstrip("@")
-        instant_bot_url = f"https://t.me/{safe_bot}?start=go_{unlock_id}"
+        prefix = "gv_" if gate_mode == "verify" else "go_"
+        instant_bot_url = f"https://t.me/{safe_bot}?start={prefix}{unlock_id}"
     else:
+        # Even when timer_s == 0, keep Scroll Down + Tap to Generate File Link visible
         challenge_token = ad_gate.create_render_challenge(gate_token, timer_s)
 
     test_badge = (
@@ -183,10 +218,41 @@ async def render_gate_page(
     safe_name = _html.escape(file_name or "Media File Package")
     safe_size = _html.escape(file_size or "Ready")
 
+    if gate_mode == "verify":
+        badge_txt = f"{verify_hours}h Verification"
+        scroll_txt = "Scroll Down to Verify (2 Steps)"
+        gen_txt = "Tap to Verify & Unlock 12 Hours"
+        unlock_txt = "Verified — Get File in Bot"
+        notice_html = (
+            f"Just wait <strong>{timer_s}s</strong> below &bull; We won't ask again for "
+            f"<strong>{verify_hours} hours</strong>. Your support keeps this bot free!"
+        )
+        timer_hint_html = f'<i class="fa-regular fa-clock"></i> Verifying in <span class="sec">{timer_s}s</span> after tap'
+    else:
+        badge_txt = "Fast Direct Link"
+        scroll_txt = "Scroll Down to Get File"
+        gen_txt = "Tap to Generate File Link"
+        unlock_txt = "Your File Link Here"
+        notice_html = "2 quick steps &bull; Tap below and claim your movie file in Telegram."
+        timer_hint_html = (
+            '<i class="fa-solid fa-bolt"></i> <span class="sec">Instant unlock</span> right after tap'
+            if timer_s <= 0
+            else f'<i class="fa-regular fa-clock"></i> Unlocking in <span class="sec">{timer_s}s</span> after tap'
+        )
+
+    join_prem_url = f"https://t.me/{safe_bot}?start=premium"
+
     html_text = html_text.replace("{{PAGE_TITLE}}", safe_name)
     html_text = html_text.replace("{{FILE_NAME}}", safe_name)
     html_text = html_text.replace("{{FILE_SIZE}}", safe_size)
     html_text = html_text.replace("{{TEST_BADGE}}", test_badge)
+    html_text = html_text.replace("{{GATE_BADGE_TEXT}}", badge_txt)
+    html_text = html_text.replace("{{SCROLL_BTN_TEXT}}", scroll_txt)
+    html_text = html_text.replace("{{GENERATE_BTN_TEXT}}", gen_txt)
+    html_text = html_text.replace("{{UNLOCK_BTN_TEXT}}", unlock_txt)
+    html_text = html_text.replace("{{GATE_NOTICE_HTML}}", notice_html)
+    html_text = html_text.replace("{{TIMER_HINT_HTML}}", timer_hint_html)
+    html_text = html_text.replace("{{JOIN_PREMIUM_URL}}", _html.escape(join_prem_url))
     html_text = html_text.replace("{{TIMER_SECONDS}}", str(timer_s))
     html_text = html_text.replace("{{CHALLENGE_JSON}}", json.dumps(challenge_token))
     html_text = html_text.replace("{{DIRECT_LINK_JSON}}", json.dumps(direct_link))
@@ -242,9 +308,57 @@ async def render_page(id: int | str, secure_hash: str, request=None) -> str:
 
     # Fill template placeholders (HTML-escape dynamic file metadata cleanly)
     file_token = f"{secure_hash}{str(id)}"
+    encoded_name = urllib.parse.quote_plus(file_name or "Media_File")
+    attachment_dl_url = urllib.parse.urljoin(base_url, f"{str(id)}/{encoded_name}?hash={secure_hash}")
+
+    is_vip, is_grace = _resolve_entitlement_flags(int(id), request)
+    show_web_ads = await _should_show_web_ads(int(id), request=request, is_vip=is_vip)
+    is_webapp = bool(
+        request
+        and (request.rel_url.query.get("webapp") or "").strip().lower() in ("1", "true", "yes")
+    )
+
+    dl_qs_parts = [f"hash={secure_hash}"]
+    if request:
+        adp_val = (request.rel_url.query.get("adp") or "").strip()
+        if adp_val and not is_vip:
+            dl_qs_parts.append(f"adp={urllib.parse.quote_plus(adp_val)}")
+    if is_vip:
+        dl_qs_parts.append(f"noad={ad_gate.create_stream_privilege_token(id, 'noad')}")
+    elif is_grace:
+        dl_qs_parts.append(f"grace={ad_gate.create_stream_privilege_token(id, 'grace')}")
+
+    dl_page_url = (
+        urllib.parse.urljoin(base_url, f"dl/{str(id)}/{encoded_name}?{'&'.join(dl_qs_parts)}")
+        if (runtime_config.is_dl_page_enabled() and not is_vip and show_web_ads)
+        else ""
+    )
+    bot_uname = _resolve_file_bot_username()
+    join_prem_url = f"https://t.me/{bot_uname}?start=premium"
+
+    monetag_script = ""
+    monetag_fn = ""
+    if is_webapp and show_web_ads and not is_vip and not is_grace:
+        monetag_script = runtime_config.get_monetag_sdk_script()
+        if monetag_script:
+            monetag_fn = runtime_config.get_monetag_sdk_fn()
+
     html = html.replace("{{HEADING}}", _html.escape(heading))
     html = html.replace("{{FILE_NAME}}", _html.escape(file_name))
     html = html.replace("{{SRC}}", src)
+    html = html.replace("{{DL_URL}}", attachment_dl_url)
+    html = html.replace("{{DL_PAGE_URL_JSON}}", json.dumps(dl_page_url))
+    html = html.replace("{{JOIN_PREMIUM_URL}}", _html.escape(join_prem_url))
+    html = html.replace("{{JOIN_PREMIUM_URL_JSON}}", json.dumps(join_prem_url))
+    html = html.replace("{{JOIN_PREMIUM_STYLE}}", "display: none;" if is_vip else "")
+    html = html.replace("{{VIP_BADGE_STYLE}}", "display: inline-flex;" if is_vip else "display: none;")
+    html = html.replace("{{IS_VIP_JSON}}", json.dumps(is_vip))
+    html = html.replace("{{IS_GRACE_JSON}}", json.dumps(is_grace))
+    html = html.replace("{{PLAYER_TIMED_AD_JSON}}", json.dumps(bool(runtime_config.is_player_timed_ad_enabled() and not is_vip and not is_grace and show_web_ads)))
+    html = html.replace("{{PLAYER_FIRST_AD_SEC}}", str(runtime_config.get_player_first_ad_seconds()))
+    html = html.replace("{{PLAYER_REPEAT_AD_SEC}}", str(runtime_config.get_player_repeat_ad_seconds()))
+    html = html.replace("{{PLAYER_FS_AD_JSON}}", json.dumps(bool(runtime_config.is_player_fullscreen_ad_enabled() and not is_vip and not is_grace and show_web_ads)))
+    html = html.replace("{{PLAYER_DL_AD_JSON}}", json.dumps(bool(runtime_config.is_player_download_ad_enabled() and not is_vip and not is_grace and show_web_ads)))
     html = html.replace("{{FILE_TOKEN}}", file_token)
     html = html.replace("{{FILE_SIZE}}", _html.escape(file_size))
     html = html.replace("{{MIME_TYPE}}", _html.escape(resolved_mime))
@@ -252,23 +366,45 @@ async def render_page(id: int | str, secure_hash: str, request=None) -> str:
     html = html.replace("{{TAG}}", tag)
     html = html.replace("<tag", f"<{tag}").replace("</tag>", f"</{tag}>")
 
-    show_web_ads = await _should_show_web_ads(int(id), request=request)
-    is_webapp = bool(
-        request
-        and (request.rel_url.query.get("webapp") or "").strip().lower() in ("1", "true", "yes")
-    )
-
-    monetag_script = ""
-    monetag_fn = ""
-    if is_webapp and show_web_ads:
-        monetag_script = runtime_config.get_monetag_sdk_script()
-        if monetag_script:
-            monetag_fn = runtime_config.get_monetag_sdk_fn()
-
     html = html.replace("{{MONETAG_HEAD_SCRIPT}}", monetag_script)
     html = html.replace("{{MONETAG_SDK_FN_JSON}}", json.dumps(monetag_fn))
     html = html.replace("{{IS_WEBAPP_JSON}}", json.dumps(is_webapp))
 
     # Inside Telegram Mini App with Monetag SDK active, keep webview crisp without conflicting web popunders
-    include_web_ads = bool(show_web_ads and not (is_webapp and monetag_script))
+    include_web_ads = bool(show_web_ads and not is_vip and not (is_webapp and monetag_script))
     return inject_ad_slots(html, include_ads=include_web_ads)
+
+
+async def render_dl_page(id: int | str, secure_hash: str, request=None) -> str:
+    """Render Adsterra-monetized OnlineMP4 download landing page (`/dl/<id>/<name>`) with real attachment CTA."""
+    from info import LOG_CHANNEL
+    from lazybot import LazyPrincessBot
+    from util.file_properties import get_file_ids
+    from server.exceptions import InvalidHash
+
+    file_data = await get_file_ids(LazyPrincessBot, int(LOG_CHANNEL), int(id))
+    if not file_data or file_data.unique_id[:6] != secure_hash:
+        raise InvalidHash
+
+    base_url = _resolve_base_url(request)
+    file_name = getattr(file_data, "file_name", None) or "Media File"
+    raw_size = getattr(file_data, "file_size", 0) or 0
+    file_size = humanbytes(raw_size) if raw_size > 0 else "Ready"
+    encoded_name = urllib.parse.quote_plus(file_name)
+    attachment_url = urllib.parse.urljoin(base_url, f"{str(id)}/{encoded_name}?hash={secure_hash}")
+
+    is_vip, _ = _resolve_entitlement_flags(int(id), request)
+    show_web_ads = await _should_show_web_ads(int(id), request=request, is_vip=is_vip)
+    bot_uname = _resolve_file_bot_username()
+    join_prem_url = f"https://t.me/{bot_uname}?start=premium"
+
+    with open("template/dl.html", mode="r", encoding="utf-8") as r:
+        html = r.read()
+
+    html = html.replace("{{HEADING}}", _html.escape(f"Download {file_name}"))
+    html = html.replace("{{FILE_NAME}}", _html.escape(file_name))
+    html = html.replace("{{FILE_SIZE}}", _html.escape(file_size))
+    html = html.replace("{{SRC}}", attachment_url)
+    html = html.replace("{{JOIN_PREMIUM_URL}}", _html.escape(join_prem_url))
+    html = html.replace("{{JOIN_PREMIUM_STYLE}}", "display: none;" if is_vip else "")
+    return inject_ad_slots(html, include_ads=show_web_ads)

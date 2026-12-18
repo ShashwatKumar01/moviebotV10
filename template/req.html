@@ -306,6 +306,13 @@
             background: var(--primary-gradient);
             box-shadow: 0 6px 18px rgba(59, 130, 246, 0.35);
         }
+        .action-btn-vip {
+            grid-column: 1 / -1;
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+            color: #111827 !important;
+            box-shadow: 0 6px 20px rgba(245, 158, 11, 0.3);
+        }
+        .action-btn-vip:hover { filter: brightness(1.06); }
         .action-btn-secondary {
             background: var(--bg-card); color: var(--text-main);
             border: 1px solid var(--border-subtle);
@@ -588,10 +595,14 @@
                         <i class="fa-solid fa-volume-high" style="color: #10b981;"></i>
                         <span>AAC Ready</span>
                     </span>
+                    <span id="vipActiveBadge" class="meta-tag" style="{{VIP_BADGE_STYLE}} border-color: rgba(245, 158, 11, 0.55); color: #fcd34d; background: rgba(245, 158, 11, 0.14);">
+                        <i class="fa-solid fa-crown" style="color: #fbbf24;"></i>
+                        <span>VIP Ad-Free</span>
+                    </span>
                 </div>
 
                 <div class="action-row">
-                    <button type="button" class="action-btn action-btn-primary" onclick="downloadFile()">
+                    <button type="button" class="action-btn action-btn-primary" id="directDownloadBtn" onclick="downloadFile()">
                         <i class="fa-solid fa-cloud-arrow-down"></i>
                         <span>Direct Download</span>
                     </button>
@@ -602,6 +613,10 @@
                     <a href="https://t.me/imoviesmagic" target="_blank" rel="noopener noreferrer" class="action-btn action-btn-tg">
                         <i class="fa-brands fa-telegram"></i>
                         <span>Join Telegram</span>
+                    </a>
+                    <a id="joinPremiumBtn" href="{{JOIN_PREMIUM_URL}}" class="action-btn action-btn-vip" style="{{JOIN_PREMIUM_STYLE}}" onclick="openPremiumBot(event)">
+                        <i class="fa-solid fa-crown"></i>
+                        <span>Join Premium — Zero Ads &amp; Instant Download</span>
                     </a>
                 </div>
             </section>
@@ -687,10 +702,22 @@
     <script>
         const currentUrl = window.location.href;
         const tplSrc = "{{SRC}}";
+        const tplDlUrl = "{{DL_URL}}";
         let rawStreamUrl = (tplSrc && !tplSrc.includes("{{"))
             ? tplSrc
-            : currentUrl.replace("/watch/", "/").replace(/([?&])(webapp|adp)=[^&]*&?/g, "$1").replace(/[?&]$/, "");
-        let rawDownloadUrl = currentUrl.replace("/watch/", "/").replace(/([?&])(webapp|adp)=[^&]*&?/g, "$1").replace(/[?&]$/, "");
+            : currentUrl.replace("/watch/", "/").replace(/([?&])(webapp|adp|noad|grace)=[^&]*&?/g, "$1").replace(/[?&]$/, "");
+        let rawDownloadUrl = (tplDlUrl && !tplDlUrl.includes("{{"))
+            ? tplDlUrl
+            : rawStreamUrl;
+        let dlPageUrl = {{DL_PAGE_URL_JSON}};
+        const joinPremiumUrl = {{JOIN_PREMIUM_URL_JSON}};
+        const isVip = {{IS_VIP_JSON}};
+        const isGraceUser = {{IS_GRACE_JSON}};
+        const playerTimedAdEnabled = {{PLAYER_TIMED_AD_JSON}};
+        const playerFirstAdSeconds = Math.max(10, Number({{PLAYER_FIRST_AD_SEC}}) || 300);
+        const playerRepeatAdSeconds = Math.max(30, Number({{PLAYER_REPEAT_AD_SEC}}) || 900);
+        const playerFsAdEnabled = {{PLAYER_FS_AD_JSON}};
+        const playerDlAdEnabled = {{PLAYER_DL_AD_JSON}};
         let rawWatchUrl = currentUrl.replace(/([?&])webapp=[^&]*&?/g, "$1").replace(/[?&]$/, "");
         let fileToken = "{{FILE_TOKEN}}";
         const mediaTag = "{{TAG}}";
@@ -825,32 +852,61 @@
             });
         }
 
-        function initMonetagInAppInterstitial(attempt = 0) {
-            if (monetagInAppInitialized || !isMiniApp || !monetagSdkFn) return;
+        let lastInterstitialAt = 0;
+
+        function triggerMonetagInterstitial(opts) {
+            const force = Boolean(opts && opts.force);
+            const cooldownMs = (opts && opts.cooldownMs) || 60000;
+            if (isVip || isGraceUser || !isMiniApp || !monetagSdkFn) return Promise.resolve(false);
             const sdkFn = typeof window[monetagSdkFn] === 'function' ? window[monetagSdkFn] : null;
-            if (!sdkFn) {
-                if (attempt < 20) {
-                    setTimeout(() => initMonetagInAppInterstitial(attempt + 1), 300);
-                }
-                return;
-            }
-            monetagInAppInitialized = true;
-            try {
-                Promise.resolve(sdkFn({
-                    type: 'inApp',
-                    inAppSettings: {
-                        frequency: 1,      // Max 1 ad per capping window
-                        capping: 0.25,     // 0.25 hours = 15-minute capping window
-                        interval: 900,     // 900s (15 min) cooldown between consecutive ads
-                        timeout: 15,       // Wait 15s after video opens before first ad
-                        everyPage: false   // Keep 15-min cap across video switches
+            if (!sdkFn) return Promise.resolve(false);
+            const now = Date.now();
+            if (!force && (now - lastInterstitialAt) < cooldownMs) return Promise.resolve(false);
+            lastInterstitialAt = now;
+            return new Promise((resolve) => {
+                let settled = false;
+                const finish = (ok) => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(ok);
+                };
+                const timer = setTimeout(() => finish(false), 12000);
+                try {
+                    const p = sdkFn();
+                    if (p && typeof p.then === 'function') {
+                        p.then(() => { clearTimeout(timer); finish(true); })
+                         .catch(() => { clearTimeout(timer); finish(false); });
+                    } else {
+                        clearTimeout(timer);
+                        finish(true);
                     }
-                })).catch((err) => {
-                    console.debug('Monetag In-App init skipped:', err);
-                });
-            } catch (err) {
-                console.debug('Monetag In-App error:', err);
-            }
+                } catch (_) {
+                    clearTimeout(timer);
+                    finish(false);
+                }
+            });
+        }
+
+        function initMonetagInAppInterstitial() {
+            if (monetagInAppInitialized || isVip || isGraceUser || !isMiniApp || !playerTimedAdEnabled || !monetagSdkFn) return;
+            monetagInAppInitialized = true;
+            // Start timer only while user actively plays video: 1st ad after configured delay (default 5m / 300s), repeat every 15m / 900s
+            let activePlaySeconds = 0;
+            let nextAdAtSeconds = playerFirstAdSeconds;
+            setInterval(() => {
+                const v = document.getElementById('player');
+                if (v && !v.paused && !v.ended && v.readyState >= 2) {
+                    activePlaySeconds += 1;
+                    if (activePlaySeconds >= nextAdAtSeconds) {
+                        nextAdAtSeconds = activePlaySeconds + playerRepeatAdSeconds;
+                        const wasPlaying = !v.paused;
+                        if (wasPlaying) v.pause();
+                        triggerMonetagInterstitial({ force: true }).finally(() => {
+                            if (wasPlaying) v.play().catch(() => {});
+                        });
+                    }
+                }
+            }, 1000);
         }
 
         function formatPlayerTime(totalSeconds) {
@@ -1400,7 +1456,7 @@
                 const resp = await fetch(switchQualityUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ file_id: targetFileId, webapp: isMiniApp, adp: currentAdpToken }),
+                    body: JSON.stringify({ file_id: targetFileId, webapp: isMiniApp, adp: currentAdpToken, is_vip: isVip, is_grace: isGraceUser }),
                 });
                 const data = await resp.json();
                 if (!resp.ok || !data.ok || !data.src) {
@@ -1411,6 +1467,7 @@
                 fileToken = data.file_token || fileToken;
                 rawStreamUrl = data.src;
                 rawDownloadUrl = data.download_url || data.src;
+                if (data.dl_page_url && dlPageUrl) dlPageUrl = data.dl_page_url;
                 rawWatchUrl = (data.watch_url || rawWatchUrl).replace(/([?&])webapp=[^&]*&?/g, "$1").replace(/[?&]$/, "");
                 probeUrl = data.probe_url || probeUrl;
                 transcodeUrl = data.transcode_url || transcodeUrl;
@@ -1519,6 +1576,9 @@
                 exitStageModes();
                 return;
             }
+            if (playerFsAdEnabled) {
+                triggerMonetagInterstitial({ cooldownMs: 60000 });
+            }
 
             // Fill viewport with stage-theater (z-index: 900) BEFORE requesting fullscreen on
             // document.documentElement so Monetag overlays appended to <body> stay ON TOP of video!
@@ -1559,6 +1619,9 @@
             if (isRotatedView) {
                 exitStageModes();
                 return;
+            }
+            if (playerFsAdEnabled) {
+                triggerMonetagInterstitial({ cooldownMs: 60000 });
             }
 
             // Keep document.documentElement as fullscreen root when locking hardware orientation
@@ -1865,7 +1928,31 @@
             window.location.href = url;
         }
 
-        function downloadFile() { openExternalTarget(rawDownloadUrl); }
+        function openPremiumBot(ev) {
+            if (!joinPremiumUrl) return;
+            if (hasTgWebApp && window.Telegram?.WebApp?.openTelegramLink) {
+                try {
+                    if (ev) ev.preventDefault();
+                    window.Telegram.WebApp.openTelegramLink(joinPremiumUrl);
+                    return;
+                } catch (_) {}
+            }
+        }
+
+        function downloadFile() {
+            const btn = document.getElementById('directDownloadBtn');
+            const targetUrl = (!isVip && dlPageUrl) ? dlPageUrl : rawDownloadUrl;
+            const proceed = () => {
+                if (btn) btn.disabled = false;
+                openExternalTarget(targetUrl);
+            };
+            if (!isVip && !isGraceUser && playerDlAdEnabled && isMiniApp && monetagSdkFn) {
+                if (btn) btn.disabled = true;
+                triggerMonetagInterstitial({ force: true }).finally(proceed);
+            } else {
+                proceed();
+            }
+        }
         function openVLC() {
             window.location.href = isIOS
                 ? `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(rawStreamUrl)}`

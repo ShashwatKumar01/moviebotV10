@@ -990,18 +990,19 @@ async def cb_handler(client: Client, query: CallbackQuery):
             )
         except Exception:
             pass
-    elif query.data.startswith("checksubgo#"):
+    elif query.data.startswith(("checksubgo#", "checksubgv#")):
         try:
             if has_auth_channels() and not await is_subscribed(client, query):
                 await query.answer("⚠️ Please join our updates channel first!\nकृपया पहले हमारे चैनल को जॉइन करें!", show_alert=True)
                 return
         except Exception:
             pass
+        is_gv = query.data.startswith("checksubgv#")
         unlock_id = query.data.split("#", 1)[1]
         status, tok = await ad_gate.consume_unlock_token(unlock_id, query.from_user.id)
         if status != "ok" or not tok:
             return await query.answer("⏰ Link expired or invalid. Please open the movie link again.", show_alert=True)
-        if runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
+        if is_gv or tok.get("purpose") == "verify" or runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
             await runtime_config.grant_verify_pass(query.from_user.id)
         try:
             await query.answer("Delivering your file...", show_alert=False)
@@ -1021,7 +1022,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
         except Exception:
             pass
         ident, file_id = query.data.split("#")
-        if await ad_gate.should_gate_request(query.from_user.id, admin_ids=ADMINS):
+        gate_mode = await ad_gate.get_gate_requirement_for_request(query.from_user.id, admin_ids=ADMINS)
+        if gate_mode != "none":
             try:
                 await query.answer("Complete quick unlock to get your file.", show_alert=False)
             except Exception:
@@ -1038,6 +1040,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 "file",
                 file_id,
                 protect=(ident == "checksubp"),
+                gate_mode=gate_mode,
             )
             return
         try:
@@ -1560,16 +1563,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.answer('👇👇 Please select anyone of the following  options 👇👇', show_alert=True)
     
     elif query.data == "seeplans":
-        btn = [[
-            InlineKeyboardButton('🗑️ ᴄʟᴏꜱᴇ 🗑️', callback_data='close_data')
-        ]]
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.reply_photo(
-            photo=(PRIME_LOGO),
-            caption=script.PLANS_TXT.format(query.from_user.mention, UPI_ID, QR_CODE_IMG),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        from util.premium_service import open_premium_menu
+        await open_premium_menu(client, query)
 
     elif query.data == "coct":
         buttons = [[

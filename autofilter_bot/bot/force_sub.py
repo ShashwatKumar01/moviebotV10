@@ -360,6 +360,11 @@ async def get_missing_force_sub(
         if user_id and int(user_id) in set(getattr(config, "admin_ids", ()) or ()):
             return []
 
+    if runtime_config.is_fsub_bypass_premium() and user_id:
+        from util.ad_gate import check_user_prime_safe
+        if await check_user_prime_safe(int(user_id)):
+            return []
+
     targets = get_force_sub_targets(config)
     if not targets:
         return []

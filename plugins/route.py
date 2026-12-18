@@ -37,6 +37,7 @@ from util.range_utils import calculate_range_chunks, select_chunk_size
 from util.time_format import get_readable_time
 from util.render_template import (
     _resolve_base_url,
+    render_dl_page,
     render_gate_page,
     render_home_page,
     render_legal_page,
@@ -153,8 +154,7 @@ async def dmca_route_handler(request: web.Request):
     return web.Response(text=render_legal_page("dmca"), content_type="text/html")
 
 
-@routes.get(r"/f/{token}", allow_head=True)
-async def gate_page_handler(request: web.Request):
+async def _render_gate_route(request: web.Request, *, mode: str):
     token = (request.match_info.get("token") or "").strip()
     gate_data = ad_gate.decode_gate_token(token)
     if not gate_data:
@@ -208,12 +208,23 @@ async def gate_page_handler(request: web.Request):
         file_name=file_name,
         file_size=file_size,
         file_bot_username=_resolve_file_bot_username(),
+        mode=mode,
     )
     return web.Response(
         text=html_text,
         content_type="text/html",
         headers={"Cache-Control": "no-store"},
     )
+
+
+@routes.get(r"/f/{token}", allow_head=True)
+async def gate_page_handler(request: web.Request):
+    return await _render_gate_route(request, mode="file")
+
+
+@routes.get(r"/verify/{token}", allow_head=True)
+async def verify_page_handler(request: web.Request):
+    return await _render_gate_route(request, mode="verify")
 
 
 @routes.post("/api/gate-unlock")
@@ -245,11 +256,36 @@ async def gate_unlock_api_handler(request: web.Request):
 
     unlock_id = await ad_gate.mint_unlock_token(gate_data)
     file_bot = _resolve_file_bot_username()
-    bot_url = f"https://t.me/{file_bot}?start=go_{unlock_id}"
+    prefix = "gv_" if str(gate_data.get("m") or "") == "verify" else "go_"
+    bot_url = f"https://t.me/{file_bot}?start={prefix}{unlock_id}"
     return web.json_response(
         {"ok": True, "bot_url": bot_url},
         headers={"Cache-Control": "no-store"},
     )
+
+
+@routes.get(r"/dl/{path:.+}", allow_head=True)
+async def download_landing_handler(request: web.Request):
+    try:
+        id, secure_hash, _ = _extract_id_and_hash(request)
+        if not secure_hash:
+            raise InvalidHash
+        if request.method == "HEAD":
+            return web.Response(status=200, content_type="text/html")
+        return web.Response(
+            text=await render_dl_page(id, secure_hash, request=request),
+            content_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+    except InvalidHash as e:
+        raise web.HTTPForbidden(text=e.message)
+    except FIleNotFound as e:
+        raise web.HTTPNotFound(text=e.message)
+    except (AttributeError, BadStatusLine, ConnectionResetError):
+        raise web.HTTPNotFound(text="Not Found")
+    except Exception as e:
+        logging.critical("download_landing_handler error: %s", e, exc_info=True)
+        raise web.HTTPInternalServerError(text=str(e))
 
 
 @routes.get(r"/watch/{path:.+}", allow_head=True)
@@ -708,15 +744,22 @@ async def switch_quality_handler(request: web.Request):
         watch_qs = f"hash={new_hash}"
         if adp and ad_gate.verify_stream_ad_token(msg_id, adp):
             watch_qs += f"&adp={ad_gate.create_stream_ad_token(log_msg.id)}"
+        if bool((body or {}).get("is_vip")):
+            watch_qs += f"&noad={ad_gate.create_stream_privilege_token(log_msg.id, 'noad')}"
+        elif bool((body or {}).get("is_grace")):
+            watch_qs += f"&grace={ad_gate.create_stream_privilege_token(log_msg.id, 'grace')}"
         if is_webapp:
             watch_qs += "&webapp=1"
         watch_url = urllib.parse.urljoin(base_url, f"watch/{log_msg.id}/{encoded_name}?{watch_qs}")
+        dl_attachment = urllib.parse.urljoin(base_url, f"{log_msg.id}/{encoded_name}?hash={new_hash}")
+        dl_page_url = urllib.parse.urljoin(base_url, f"dl/{log_msg.id}/{encoded_name}?{watch_qs}")
 
         return web.json_response({
             "ok": True,
             "file_token": new_token,
             "src": src,
-            "download_url": src,
+            "download_url": dl_attachment,
+            "dl_page_url": dl_page_url,
             "probe_url": urllib.parse.urljoin(base_url, f"probe/{new_token}"),
             "transcode_url": urllib.parse.urljoin(base_url, f"transcode/{new_token}"),
             "hls_url": urllib.parse.urljoin(base_url, f"hls/{new_token}/index.m3u8"),

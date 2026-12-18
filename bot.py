@@ -108,6 +108,18 @@ async def Lazy_start():
     except Exception as exc:
         logging.error("Failed to start Primary AutoFilter Bot: %s", exc, exc_info=True)
 
+    try:
+        from util import premium_service, stream_helper
+        stream_helper.schedule_background_task(
+            premium_service.sync_recent_pending_razorpay_payments(LazyPrincessBot)
+        )
+        if primary_app:
+            stream_helper.schedule_background_task(
+                premium_service.sync_recent_pending_razorpay_payments(primary_app)
+            )
+    except Exception as exc:
+        logging.debug("Pending payment startup sync note: %s", exc)
+
     watchdog_task = asyncio.create_task(
         session_watchdog_loop(
             lambda: [

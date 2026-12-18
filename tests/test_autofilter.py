@@ -1336,6 +1336,26 @@ class TestAutoFilterCore(unittest.TestCase):
             run_sync(runtime_config.clear_all_verify_passes())
             self.assertTrue(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
 
+            # 2-Step Gate + 12h Verify + Fresh New User Grace check
+            run_sync(runtime_config.update_runtime_config({"ads_admin_only": False, "ads_frequency": "per_file"}))
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "verify")
+            run_sync(runtime_config.grant_verify_pass(202))
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "file")
+            run_sync(runtime_config.update_runtime_config({"file_gate_enabled": False}))
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "none")
+            run_sync(runtime_config.update_runtime_config({"file_gate_enabled": True}))
+
+            # Brand-new user gets 3 free files / 24h without verification or ads; existing users do not
+            run_sync(runtime_config.register_new_user_grace(777, is_new_user=True))
+            run_sync(runtime_config.register_new_user_grace(888, is_new_user=False))
+            self.assertTrue(run_sync(runtime_config.is_fresh_grace_user(777)))
+            self.assertFalse(run_sync(runtime_config.is_fresh_grace_user(888)))
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(777, admin_ids=admins, is_prime=False)), "none")
+            for _ in range(3):
+                run_sync(runtime_config.consume_fresh_grace_use(777))
+            self.assertFalse(run_sync(runtime_config.is_fresh_grace_user(777)))
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(777, admin_ids=admins, is_prime=False)), "verify")
+
             # Master Ads OFF disables ads everywhere
             run_sync(runtime_config.update_runtime_config({"ads_enabled": False}))
             self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
@@ -1430,16 +1450,32 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertLess(gate_html_adm.index('id="scrollStepBox"'), gate_html_adm.index('id="topAdFrame"'))
             self.assertLess(gate_html_adm.index('id="midAdFrame"'), gate_html_adm.index('id="bottomGateSection"'))
 
-            # With 0s Instant mode + ads enabled: ads render on page AND direct go_ link unlocks immediately
+            # With 0s quick-gate + ads enabled: Scroll Down & Tap to Generate STAY visible, and 0s challenge unlocks immediately
             run_sync(runtime_config.update_runtime_config({"ads_timer_seconds": 0}))
             gate_html_instant = run_sync(render_gate_page(
                 tok_part, gate_data, file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot"
             ))
             self.assertIn("<script>pop()</script>", gate_html_instant)
-            self.assertIn("t.me/iMoviesMagic_Bot?start=go_", gate_html_instant)
-            self.assertIn('<div id="scrollStepBox" style="display: none;">', gate_html_instant)
-            self.assertIn('<div id="stepStartBox" style="display: none;">', gate_html_instant)
-            self.assertIn('<div id="unlockBox" style="display: block;">', gate_html_instant)
+            self.assertIn('<div id="scrollStepBox" style="">', gate_html_instant)
+            self.assertIn('<div id="stepStartBox" style="">', gate_html_instant)
+            self.assertIn("Instant unlock", gate_html_instant)
+            ch0 = ad_gate.create_render_challenge(tok_part, 0)
+            ok0, gd0, rem0 = ad_gate.verify_render_challenge(ch0, now_ts=_t.time())
+            self.assertTrue(ok0)
+            self.assertEqual(rem0, 0)
+            self.assertEqual(gd0["v"], "ABC123FILEID")
+
+            # Step-1 Verification URL (/verify/...) renders 15s countdown + 12h verification prompt
+            v_url = ad_gate.build_verify_url("file", "ABC123FILEID", file_bot_username="iMoviesMagic_Bot", user_id=101)
+            self.assertTrue(v_url.startswith("https://onlinemp4.com/verify/"))
+            v_tok = v_url.split("/verify/", 1)[1]
+            v_data = ad_gate.decode_gate_token(v_tok)
+            self.assertEqual(v_data.get("m"), "verify")
+            v_html = run_sync(render_gate_page(
+                v_tok, v_data, file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot", mode="verify"
+            ))
+            self.assertIn("12 Hours", v_html)
+            self.assertIn("15s", v_html)
 
             # Non-admin hitting a gate URL during Admin-Only Test Mode gets instant unlock without ads
             non_adm_url = ad_gate.build_gate_url("file", "ABC123FILEID", file_bot_username="iMoviesMagic_Bot", user_id=202)
@@ -1621,7 +1657,7 @@ class TestAutoFilterCore(unittest.TestCase):
             }))
             adp_tok = ad_gate.create_stream_ad_token(42)
 
-            # 1. Mini App mode (?webapp=1 + adp) injects Monetag SDK (15m In-App Interstitial) and keeps web popunder out
+            # 1. Mini App mode (?webapp=1 + adp) injects Monetag SDK (5m first / 15m repeat scheduler), Join Premium & DL Page route
             req_wa = SimpleNamespace(
                 headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
                 rel_url=SimpleNamespace(query={"adp": adp_tok, "webapp": "1"}),
@@ -1629,13 +1665,51 @@ class TestAutoFilterCore(unittest.TestCase):
             html_wa = run_sync(render_page(42, "abc123", request=req_wa))
             self.assertIn("data-zone='12508981'", html_wa)
             self.assertIn('"show_12508981"', html_wa)
-            self.assertIn("type: 'inApp'", html_wa)
-            self.assertIn("capping: 0.25", html_wa)
-            self.assertIn("interval: 900", html_wa)
-            self.assertIn("frequency: 1", html_wa)
-            self.assertIn("everyPage: false", html_wa)
+            self.assertIn("triggerMonetagInterstitial", html_wa)
+            self.assertIn("const playerFirstAdSeconds = Math.max(10, Number(300)", html_wa)
+            self.assertIn("const playerRepeatAdSeconds = Math.max(30, Number(900)", html_wa)
+            self.assertIn("Join Premium", html_wa)
+            self.assertIn("/dl/42/", html_wa)
             self.assertNotIn("miniAppOverlay", html_wa)
             self.assertNotIn("<script>pop()</script>", html_wa)
+
+            # 1b. VIP noad signed token strips Monetag + Adsterra + DL gate page; tampered token does not!
+            noad_tok = ad_gate.create_stream_privilege_token(42, "noad")
+            req_vip = SimpleNamespace(
+                headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
+                rel_url=SimpleNamespace(query={"adp": adp_tok, "noad": noad_tok, "webapp": "1"}),
+            )
+            html_vip = run_sync(render_page(42, "abc123", request=req_vip))
+            self.assertNotIn("data-zone='12508981'", html_vip)
+            self.assertNotIn("/dl/42/", html_vip)
+            self.assertIn("const isVip = true", html_vip)
+
+            req_tamper = SimpleNamespace(
+                headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
+                rel_url=SimpleNamespace(query={"adp": adp_tok, "noad": "fake1234", "webapp": "1"}),
+            )
+            html_tamper = run_sync(render_page(42, "abc123", request=req_tamper))
+            self.assertIn("data-zone='12508981'", html_tamper)
+            self.assertIn("const isVip = false", html_tamper)
+
+            # 1c. Fresh grace signed token skips Monetag SDK while non-VIP DL page still renders Adsterra
+            grace_tok = ad_gate.create_stream_privilege_token(42, "grace")
+            req_grace = SimpleNamespace(
+                headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
+                rel_url=SimpleNamespace(query={"adp": adp_tok, "grace": grace_tok, "webapp": "1"}),
+            )
+            html_grace = run_sync(render_page(42, "abc123", request=req_grace))
+            self.assertNotIn("data-zone='12508981'", html_grace)
+            self.assertIn("const isGraceUser = true", html_grace)
+
+            from util.render_template import render_dl_page
+            dl_html = run_sync(render_dl_page(42, "abc123", request=SimpleNamespace(
+                headers={"Host": "go.onlinemp4.com", "X-Forwarded-Proto": "https"},
+                rel_url=SimpleNamespace(query={"adp": adp_tok}),
+            )))
+            self.assertIn("<script>pop()</script>", dl_html)
+            self.assertIn("Download File to Device", dl_html)
+            self.assertIn("Join Premium", dl_html)
             self.assertIn("toggleSmartFullscreen", html_wa)
             self.assertIn("toggleRotateScreen", html_wa)
             self.assertIn("document.documentElement", html_wa)
@@ -1888,6 +1962,76 @@ class TestAutoFilterCore(unittest.TestCase):
 
             asyncio.run(_exercise())
             route_mod._PROBE_CACHE.clear()
+
+    def test_premium_plans_admin_payments_and_fsub_bypass(self):
+        import asyncio
+        import datetime as _dt
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from autofilter_bot.config import Config
+        from autofilter_bot.bot.force_sub import get_missing_force_sub
+        from util import ad_gate, admin_panel, premium_service, runtime_config
+
+        runtime_config.reset_runtime_state_for_tests()
+        premium_service._MEM_PAYMENTS.clear()
+
+        async def _exercise():
+            with patch.object(runtime_config, "get_runtime_db", return_value=None):
+                # Default plans anchored at Rs. 30 / month
+                plans = runtime_config.get_premium_plans()
+                self.assertEqual(plans[0]["price_inr"], 30)
+                self.assertEqual(plans[0]["days"], 30)
+
+                # Admin toggles gateway, updates player first ad delay -> 5m (300s), toggles plan OFF
+                q = MockCallbackQuery()
+                q.from_user = SimpleNamespace(id=555, username="adm")
+                q.answer = AsyncMock()
+                q.message = MagicMock()
+                q.message.edit_text = AsyncMock()
+
+                q.data = "adm:tm_set_first:300"
+                await admin_panel.handle_admin_callback(MagicMock(), q, extra_admins={555})
+                self.assertEqual(runtime_config.get_player_first_ad_seconds(), 300)
+
+                q.data = "adm:plan_tog:0"
+                await admin_panel.handle_admin_callback(MagicMock(), q, extra_admins={555})
+                self.assertFalse(runtime_config.get_premium_plans()[0]["enabled"])
+                self.assertEqual(len(runtime_config.get_premium_plans(enabled_only=True)), 3)
+
+                q.data = "adm:gw_tog:paypal"
+                await admin_panel.handle_admin_callback(MagicMock(), q, extra_admins={555})
+                self.assertFalse(runtime_config.get_pay_methods()["paypal"])
+
+                # Atomic payment claim + VIP grant extends naive expiry safely
+                await premium_service._create_payment_record(
+                    pay_ref="ref_vip_1", user_id=999, plan_id="1m", plan_label="1 Month VIP",
+                    days=30, amount=30, currency="INR", gateway="razorpay_qr", bot_role="primary",
+                )
+                first_claim = await premium_service.claim_payment_session(pay_ref="ref_vip_1", payment_id="pay_123", gateway="razorpay_qr")
+                second_claim = await premium_service.claim_payment_session(pay_ref="ref_vip_1", payment_id="pay_123", gateway="razorpay_qr")
+                self.assertTrue(first_claim)
+                self.assertFalse(second_claim)
+
+                exp = await premium_service.grant_vip_days(999, 30, plan_label="1 Month VIP", pay_ref="ref_vip_1")
+                self.assertIsNone(exp.tzinfo)
+                self.assertGreater(exp, _dt.datetime.now() + _dt.timedelta(days=28))
+
+                # Primary Bot Force-Sub skips when VIP user has fsub_bypass_premium=True
+                cfg = Config(
+                    api_id=1, api_hash="x", bot_token="123:abc", file_bot_username="filebot",
+                    database_uri="mongodb://localhost", database_name="db", collection_name="files",
+                    admin_ids=frozenset({555}), log_channel=None, update_channel=None, public_channel=None,
+                    library_channels=frozenset(), tmdb_api_key="", updates_channel_link="",
+                    updates_channel_invite_link="", movie_group_1_url="", movie_group_2_url="",
+                    auth_channels=(-100111,), auth_channel_invite_urls=("https://t.me/+envlink",),
+                )
+                with patch.object(ad_gate, "check_user_prime_safe", AsyncMock(return_value=True)):
+                    missing_vip = await get_missing_force_sub(MagicMock(), 999, cfg)
+                    self.assertEqual(missing_vip, [])
+
+        asyncio.run(_exercise())
+        premium_service._MEM_PAYMENTS.clear()
+        runtime_config.reset_runtime_state_for_tests()
 
 
 if __name__ == "__main__":

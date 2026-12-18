@@ -24,11 +24,20 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
         name = user.first_name if user else "Friend"
 
         if user:
+            from util import runtime_config
+            if user.id not in runtime_config._USER_GRACE_CACHE:
+                existing_pri = await db.bot_users.find_one({"user_id": int(user.id)}, {"_id": 1})
+                await runtime_config.register_new_user_grace(user.id, is_new_user=(existing_pri is None))
             await db.save_user(user.id, user.username, user.first_name)
 
-        # Handle deep links like /start getfile-Kappi-Squad-S01, /start rel_movie_123, /start new
+        # Handle deep links like /start getfile-Kappi-Squad-S01, /start rel_movie_123, /start new, /start premium
         if len(message.command) > 1:
             raw_param = message.command[1].strip()
+
+            if raw_param.lower() in ("premium", "vip", "plan", "plans"):
+                from util.premium_service import open_premium_menu
+                await open_premium_menu(client, message)
+                return
 
             # 1. /start new or /start releases
             if raw_param.lower() in ("new", "releases"):
@@ -230,7 +239,7 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
         )
 
     @app.on_message(
-        filters.private & filters.text & ~filters.command(["admin", "start", "help"]),
+        filters.private & filters.text & ~filters.command(["admin", "start", "help", "premium", "plan", "plans", "myplan"]),
         group=-1,
     )
     async def primary_admin_pending_input(client: Client, message: Message) -> None:

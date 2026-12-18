@@ -17,6 +17,29 @@ logger = logging.getLogger(__name__)
 
 _RUNTIME_DOC_ID = "global_config"
 _COLLECTION_NAME = "runtime_settings"
+_USER_GRACE_COLLECTION = "user_ad_state"
+
+
+def default_premium_plans() -> list[dict[str, Any]]:
+    """Default subscription tiers anchored around Rs. 30 / month (editable live in /admin)."""
+    return [
+        {"plan_id": "1m", "label": "1 Month VIP", "days": 30, "price_inr": 30, "stars": 25, "price_usd": 0.50, "enabled": True},
+        {"plan_id": "3m", "label": "3 Months VIP", "days": 90, "price_inr": 85, "stars": 70, "price_usd": 1.10, "enabled": True},
+        {"plan_id": "6m", "label": "6 Months VIP", "days": 180, "price_inr": 160, "stars": 130, "price_usd": 2.00, "enabled": True},
+        {"plan_id": "1y", "label": "1 Year VIP", "days": 365, "price_inr": 299, "stars": 240, "price_usd": 3.60, "enabled": True},
+    ]
+
+
+def default_pay_methods() -> dict[str, bool]:
+    return {
+        "razorpay_qr": True,
+        "razorpay_link": True,
+        "stars": True,
+        "paypal": True,
+        "crypto": True,
+        "manual_upi": True,
+    }
+
 
 _DEFAULT_STATE: dict[str, Any] = {
     "primary_auth_channels": None,    # None = fallback to env; list[{"target", "url"}] = override
@@ -26,10 +49,23 @@ _DEFAULT_STATE: dict[str, Any] = {
     "ads_admin_only": True,           # True = Test Mode (only admins see ads/gate)
     "popunder_enabled": True,         # True = include ad_head_script (Popunder), False = banners only
     "ads_frequency": "per_file",      # "per_file" | "verify_12h" | "verify_24h"
-    "ads_timer_seconds": 4,           # 0 = instant link (no wait); 1..30 = countdown seconds
+    "ads_timer_seconds": 4,           # 0 = instant unlock (after Scroll/Tap), 1..30 = countdown seconds
+    "verify_gate_enabled": True,      # Step 1: 12-hour Account Verification Unlock gate
+    "verify_timer_seconds": 15,       # Verification countdown seconds (default 15s)
+    "verify_pass_hours": 12,          # How many hours one verification stays valid (default 12h)
+    "file_gate_enabled": True,        # Step 2: Quick per-file gate (uses ads_timer_seconds)
+    "new_user_grace_enabled": True,   # Skip Verify + Monetag for brand-new users in grace window
+    "new_user_free_files": 3,         # Free files/watches for brand-new users before ads start
+    "new_user_grace_hours": 24,       # Max grace window in hours for brand-new users
     "web_ads_enabled": True,          # Ad slots on req.html / dl.html
     "miniapp_player_enabled": True,   # Legacy mirror of stream_player_mode ("webapp" / "both")
     "stream_player_mode": "both",     # "webapp" (Mini App only) | "external" (Browser only) | "both"
+    "player_timed_ad_enabled": True,  # Monetag timed interstitial while streaming in Mini App
+    "player_first_ad_seconds": 300,   # First stream ad after 5 minutes (300s) active playback
+    "player_repeat_ad_seconds": 900,  # Repeat stream ad every 15 minutes (900s) active playback
+    "player_fullscreen_ad_enabled": False,  # Optional Monetag ad on fullscreen/rotate click
+    "player_download_ad_enabled": True,     # Monetag click ad when user taps Direct Download
+    "dl_page_enabled": True,          # Route Direct Download via OnlineMP4 Adsterra DL page (/dl/...)
     "monetag_zone_id": "",            # Monetag Telegram Mini App zone id (e.g. "12508981")
     "monetag_sdk_fn": "",             # Monetag SDK callback (e.g. "show_12508981")
     "gate_base_url": "",              # e.g. "https://go.onlinemp4.com" (blank = fallback env/request)
@@ -41,6 +77,15 @@ _DEFAULT_STATE: dict[str, Any] = {
     "ad_bottom_html": "",             # Bottom banner HTML
     "ad_direct_link": "",             # Optional Direct / Smartlink URL on Step-1 tap
     "ad_verify_epoch": 0,             # Bumping this invalidates existing 12h/24h verify passes
+    "fsub_bypass_premium": True,      # Automatically skip Force-Sub for active Premium VIP users
+    "premium_sales_enabled": True,    # Master toggle for /premium plans & checkout
+    "premium_plans": default_premium_plans(),
+    "pay_methods": default_pay_methods(),
+    "support_username": "",
+    "manual_upi_id": "",
+    "manual_upi_name": "",
+    "crypto_usdt_bep20": "",
+    "crypto_ton_address": "",
 }
 
 _STATE: dict[str, Any] = copy.deepcopy(_DEFAULT_STATE)
@@ -48,8 +93,9 @@ _DB: Any = None
 _LOADED_AT: float = 0.0
 _CACHE_TTL_SECONDS: float = 15.0
 
-# In-memory verification passes fallback + cache: user_id -> expires_at unix ts
+# In-memory verification passes & fresh-user grace cache
 _VERIFY_PASS_CACHE: dict[int, float] = {}
+_USER_GRACE_CACHE: dict[int, dict[str, Any]] = {}
 
 # Pending interactive /admin input state: (bot_role, user_id) -> {"action": str, "extra": Any, "expires_at": float}
 _PENDING_ADMIN_INPUTS: dict[tuple[str, int], dict[str, Any]] = {}
@@ -130,6 +176,83 @@ def _clean_channel_list(items: Any) -> list[dict[str, str]] | None:
     return cleaned
 
 
+def _clean_plans_list(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return default_premium_plans()
+    cleaned: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        pid = str(entry.get("plan_id") or "").strip()[:16]
+        if not pid or pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        try:
+            days = max(1, min(3650, int(entry.get("days", 30))))
+        except (TypeError, ValueError):
+            days = 30
+        try:
+            price_inr = max(1, int(round(float(entry.get("price_inr", 30)))))
+        except (TypeError, ValueError):
+            price_inr = 30
+        try:
+            stars = max(1, int(entry.get("stars", max(1, int(price_inr * 0.8)))))
+        except (TypeError, ValueError):
+            stars = max(1, int(price_inr * 0.8))
+        try:
+            price_usd = max(0.10, round(float(entry.get("price_usd", round(price_inr / 80.0, 2))), 2))
+        except (TypeError, ValueError):
+            price_usd = max(0.10, round(price_inr / 80.0, 2))
+        label = str(entry.get("label") or f"{days} Days VIP").strip()[:40]
+        cleaned.append({
+            "plan_id": pid,
+            "label": label,
+            "days": days,
+            "price_inr": price_inr,
+            "stars": stars,
+            "price_usd": price_usd,
+            "enabled": bool(entry.get("enabled", True)),
+        })
+    return cleaned if cleaned else default_premium_plans()
+
+
+def _clean_pay_methods(raw: Any) -> dict[str, bool]:
+    base = default_pay_methods()
+    if isinstance(raw, dict):
+        for k in base:
+            if k in raw and raw[k] is not None:
+                base[k] = bool(raw[k])
+    return base
+
+
+_BOOL_KEYS = frozenset({
+    "ads_enabled",
+    "ads_admin_only",
+    "web_ads_enabled",
+    "popunder_enabled",
+    "verify_gate_enabled",
+    "file_gate_enabled",
+    "new_user_grace_enabled",
+    "player_timed_ad_enabled",
+    "player_fullscreen_ad_enabled",
+    "player_download_ad_enabled",
+    "dl_page_enabled",
+    "fsub_bypass_premium",
+    "premium_sales_enabled",
+})
+
+_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "ads_timer_seconds": (0, 60),
+    "verify_timer_seconds": (3, 120),
+    "verify_pass_hours": (1, 168),
+    "new_user_free_files": (0, 50),
+    "new_user_grace_hours": (0, 720),
+    "player_first_ad_seconds": (10, 3600),
+    "player_repeat_ad_seconds": (30, 7200),
+}
+
+
 def _apply_doc(doc: dict[str, Any] | None) -> None:
     if not doc:
         return
@@ -139,9 +262,15 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
         val = doc[key]
         if key in ("primary_auth_channels", "secondary_auth_channels"):
             _STATE[key] = _clean_channel_list(val)
-        elif key in ("ads_enabled", "ads_admin_only", "web_ads_enabled", "popunder_enabled"):
+        elif key in _BOOL_KEYS:
             if val is not None:
                 _STATE[key] = bool(val)
+        elif key in _INT_BOUNDS:
+            lo, hi = _INT_BOUNDS[key]
+            try:
+                _STATE[key] = max(lo, min(hi, int(val)))
+            except (TypeError, ValueError):
+                _STATE[key] = default_val
         elif key == "miniapp_player_enabled":
             if val is not None:
                 enabled = bool(val)
@@ -163,11 +292,6 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
             _STATE[key] = None if val is None else bool(val)
         elif key == "ads_frequency":
             _STATE[key] = val if val in ("per_file", "verify_12h", "verify_24h") else default_val
-        elif key == "ads_timer_seconds":
-            try:
-                _STATE[key] = max(0, min(30, int(val)))
-            except (TypeError, ValueError):
-                _STATE[key] = default_val
         elif key == "auto_delete_seconds":
             if val is None:
                 _STATE[key] = None
@@ -181,6 +305,10 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
                 _STATE[key] = int(val or 0)
             except (TypeError, ValueError):
                 _STATE[key] = 0
+        elif key == "premium_plans":
+            _STATE[key] = _clean_plans_list(val)
+        elif key == "pay_methods":
+            _STATE[key] = _clean_pay_methods(val)
         else:
             _STATE[key] = str(val or "").strip()
 
@@ -269,6 +397,7 @@ def reset_runtime_state_for_tests() -> None:
     _init_env_defaults()
     _LOADED_AT = 0.0
     _VERIFY_PASS_CACHE.clear()
+    _USER_GRACE_CACHE.clear()
     _PENDING_ADMIN_INPUTS.clear()
 
 
@@ -312,9 +441,118 @@ def get_ads_frequency() -> str:
 
 def get_ads_timer_seconds() -> int:
     try:
-        return max(0, min(30, int(_STATE.get("ads_timer_seconds", 0))))
+        return max(0, min(60, int(_STATE.get("ads_timer_seconds", 4))))
     except (TypeError, ValueError):
-        return 0
+        return 4
+
+
+def is_verify_gate_enabled() -> bool:
+    return bool(_STATE.get("verify_gate_enabled", True))
+
+
+def get_verify_timer_seconds() -> int:
+    try:
+        return max(3, min(120, int(_STATE.get("verify_timer_seconds", 15))))
+    except (TypeError, ValueError):
+        return 15
+
+
+def get_verify_pass_hours() -> int:
+    if get_ads_frequency() == "verify_24h":
+        return 24
+    try:
+        return max(1, min(168, int(_STATE.get("verify_pass_hours", 12))))
+    except (TypeError, ValueError):
+        return 12
+
+
+def is_file_gate_enabled() -> bool:
+    return bool(_STATE.get("file_gate_enabled", True))
+
+
+def is_new_user_grace_enabled() -> bool:
+    return bool(_STATE.get("new_user_grace_enabled", True))
+
+
+def get_new_user_free_files() -> int:
+    try:
+        return max(0, min(50, int(_STATE.get("new_user_free_files", 3))))
+    except (TypeError, ValueError):
+        return 3
+
+
+def get_new_user_grace_hours() -> int:
+    try:
+        return max(0, min(720, int(_STATE.get("new_user_grace_hours", 24))))
+    except (TypeError, ValueError):
+        return 24
+
+
+def is_player_timed_ad_enabled() -> bool:
+    return bool(_STATE.get("player_timed_ad_enabled", True))
+
+
+def get_player_first_ad_seconds() -> int:
+    try:
+        return max(10, min(3600, int(_STATE.get("player_first_ad_seconds", 300))))
+    except (TypeError, ValueError):
+        return 300
+
+
+def get_player_repeat_ad_seconds() -> int:
+    try:
+        return max(30, min(7200, int(_STATE.get("player_repeat_ad_seconds", 900))))
+    except (TypeError, ValueError):
+        return 900
+
+
+def is_player_fullscreen_ad_enabled() -> bool:
+    return bool(_STATE.get("player_fullscreen_ad_enabled", False))
+
+
+def is_player_download_ad_enabled() -> bool:
+    return bool(_STATE.get("player_download_ad_enabled", True))
+
+
+def is_dl_page_enabled() -> bool:
+    return bool(_STATE.get("dl_page_enabled", True))
+
+
+def is_fsub_bypass_premium() -> bool:
+    return bool(_STATE.get("fsub_bypass_premium", True))
+
+
+def is_premium_sales_enabled() -> bool:
+    return bool(_STATE.get("premium_sales_enabled", True))
+
+
+def get_premium_plans(*, enabled_only: bool = False) -> list[dict[str, Any]]:
+    plans = copy.deepcopy(_STATE.get("premium_plans") or default_premium_plans())
+    if enabled_only:
+        return [p for p in plans if p.get("enabled", True)]
+    return plans
+
+
+def get_pay_methods() -> dict[str, bool]:
+    return copy.deepcopy(_STATE.get("pay_methods") or default_pay_methods())
+
+
+def get_payment_contact(key: str, default: str = "") -> str:
+    env_map = {
+        "support_username": ("SUPPORT_USERNAME", "ADMIN_USRNM"),
+        "manual_upi_id": ("MANUAL_UPI_ID", "UPI_ID"),
+        "manual_upi_name": ("MANUAL_UPI_NAME",),
+        "crypto_usdt_bep20": ("CRYPTO_USDT_BEP20",),
+        "crypto_ton_address": ("CRYPTO_TON_ADDRESS",),
+    }
+    val = str(_STATE.get(key) or "").strip()
+    if not val:
+        for ek in env_map.get(key, ()):
+            v = str(os.getenv(ek) or "").strip()
+            if v:
+                val = v
+                break
+    return val or default
 
 
 def is_web_ads_enabled() -> bool:
@@ -407,12 +645,94 @@ def get_ad_snippets() -> dict[str, str]:
 # =========================
 
 def _get_verify_ttl_seconds() -> int:
-    freq = get_ads_frequency()
-    if freq == "verify_12h":
-        return 12 * 3600
-    if freq == "verify_24h":
-        return 24 * 3600
+    if is_verify_gate_enabled() or get_ads_frequency() in ("verify_12h", "verify_24h"):
+        return get_verify_pass_hours() * 3600
     return 0
+
+
+async def _fetch_user_grace_doc(user_id: int) -> dict[str, Any] | None:
+    uid = int(user_id)
+    cached = _USER_GRACE_CACHE.get(uid)
+    if cached is not None:
+        return cached
+    db = get_runtime_db()
+    if db is None:
+        return None
+    try:
+        doc = await db[_USER_GRACE_COLLECTION].find_one({"_id": uid})
+        if doc:
+            _USER_GRACE_CACHE[uid] = doc
+        return doc
+    except Exception:
+        return None
+
+
+async def register_new_user_grace(user_id: int | None, *, is_new_user: bool) -> None:
+    """Record first-seen timestamp for brand-new users so they enjoy grace without back-filling old users."""
+    if not user_id:
+        return
+    uid = int(user_id)
+    if uid in _USER_GRACE_CACHE:
+        return
+    now = time.time()
+    base_doc = {
+        "_id": uid,
+        "grace_eligible": bool(is_new_user),
+        "first_seen_at": now,
+        "free_uses": 0,
+    }
+    _USER_GRACE_CACHE[uid] = dict(base_doc)
+    db = get_runtime_db()
+    if db is not None:
+        try:
+            await db[_USER_GRACE_COLLECTION].update_one(
+                {"_id": uid},
+                {"$setOnInsert": base_doc},
+                upsert=True,
+            )
+            doc = await db[_USER_GRACE_COLLECTION].find_one({"_id": uid})
+            if doc:
+                _USER_GRACE_CACHE[uid] = doc
+        except Exception as exc:
+            logger.debug("register_new_user_grace skipped for %s: %s", uid, exc)
+
+
+async def is_fresh_grace_user(user_id: int | None) -> bool:
+    """Return True if user is a newly joined user still inside configured free grace window & quota."""
+    if not user_id or not is_new_user_grace_enabled():
+        return False
+    doc = await _fetch_user_grace_doc(int(user_id))
+    if not doc or not doc.get("grace_eligible"):
+        return False
+    free_limit = get_new_user_free_files()
+    grace_hours = get_new_user_grace_hours()
+    first_seen = float(doc.get("first_seen_at", 0) or 0)
+    uses = int(doc.get("free_uses", 0) or 0)
+    within_hours = grace_hours > 0 and (time.time() - first_seen) <= (grace_hours * 3600)
+    within_files = free_limit > 0 and uses < free_limit
+    return bool(within_hours and within_files)
+
+
+async def consume_fresh_grace_use(user_id: int | None) -> int:
+    """Increment grace usage counter for a fresh user after delivering a free file or stream."""
+    if not user_id:
+        return 0
+    uid = int(user_id)
+    doc = await _fetch_user_grace_doc(uid)
+    if not doc or not doc.get("grace_eligible"):
+        return 0
+    doc["free_uses"] = int(doc.get("free_uses", 0) or 0) + 1
+    _USER_GRACE_CACHE[uid] = doc
+    db = get_runtime_db()
+    if db is not None:
+        try:
+            await db[_USER_GRACE_COLLECTION].update_one(
+                {"_id": uid},
+                {"$inc": {"free_uses": 1}, "$set": {"last_used_at": time.time()}},
+            )
+        except Exception as exc:
+            logger.debug("consume_fresh_grace_use error for %s: %s", uid, exc)
+    return int(doc["free_uses"])
 
 
 async def has_active_verify_pass(user_id: int) -> bool:
@@ -503,6 +823,41 @@ def _is_admin_id(user_id: int | None, admin_ids: Any = None) -> bool:
     return False
 
 
+async def get_user_gate_requirement(
+    user_id: int | None,
+    *,
+    admin_ids: Any = None,
+    is_prime: bool = False,
+    ignore_verify_pass: bool = False,
+) -> str:
+    """Determine gate requirement for user: `'none'`, `'verify'` (12h unlock), or `'file'` (quick gate)."""
+    await load_runtime_config()
+    if not is_ads_enabled():
+        return "none"
+
+    is_adm = _is_admin_id(user_id, admin_ids)
+    if is_ads_admin_only():
+        if not is_adm:
+            return "none"
+    else:
+        if is_adm or is_prime:
+            return "none"
+        if user_id and await is_fresh_grace_user(int(user_id)):
+            return "none"
+
+    if not ignore_verify_pass and user_id:
+        need_verify = is_verify_gate_enabled() or get_ads_frequency() in ("verify_12h", "verify_24h")
+        if need_verify:
+            if not await has_active_verify_pass(int(user_id)):
+                return "verify"
+            # User holds a valid 12h/24h pass; only trigger quick file gate if file_gate_enabled & per_file mode
+            if get_ads_frequency() == "per_file" and is_file_gate_enabled():
+                return "file"
+            return "none"
+
+    return "file" if is_file_gate_enabled() else "none"
+
+
 async def should_gate_user_with_ads(
     user_id: int | None,
     *,
@@ -510,29 +865,14 @@ async def should_gate_user_with_ads(
     is_prime: bool = False,
     ignore_verify_pass: bool = False,
 ) -> bool:
-    """Determine whether file deep links for `user_id` should route via the 1-Page Ad Gate.
-
-    - Master OFF -> False for everyone.
-    - Admin Only (Test Mode) -> True ONLY for admins; False for all regular users.
-    - Everyone Live -> True for free non-admin, non-prime users (respecting 12h/24h pass if configured).
-    """
-    await load_runtime_config()
-    if not is_ads_enabled():
-        return False
-
-    is_adm = _is_admin_id(user_id, admin_ids)
-    if is_ads_admin_only():
-        if not is_adm:
-            return False
-    else:
-        if is_adm or is_prime:
-            return False
-
-    if not ignore_verify_pass and user_id and get_ads_frequency() in ("verify_12h", "verify_24h"):
-        if await has_active_verify_pass(int(user_id)):
-            return False
-
-    return True
+    """Determine whether file deep links for `user_id` require any ad gate (verification or per-file)."""
+    mode = await get_user_gate_requirement(
+        user_id,
+        admin_ids=admin_ids,
+        is_prime=is_prime,
+        ignore_verify_pass=ignore_verify_pass,
+    )
+    return mode != "none"
 
 
 def should_gate_user_with_ads_sync(

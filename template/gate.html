@@ -195,6 +195,12 @@
             box-shadow: 0 10px 30px rgba(16, 185, 129, 0.4);
             animation: pulseGlow 1.9s infinite;
         }
+        .btn-vip {
+            margin-top: 0.65rem;
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+            color: #111827 !important;
+            box-shadow: 0 8px 24px rgba(245, 158, 11, 0.32);
+        }
         @keyframes pulseGlow {
             0%, 100% { box-shadow: 0 8px 24px rgba(16, 185, 129, 0.35); }
             50% { box-shadow: 0 10px 34px rgba(16, 185, 129, 0.65); }
@@ -248,7 +254,7 @@
             <div class="brand-icon"><i class="fa-solid fa-play"></i></div>
             <span>OnlineMP4</span>
         </a>
-        <span class="status-chip"><i class="fa-solid fa-shield-check"></i> Fast Direct Link</span>
+        <span class="status-chip"><i class="fa-solid fa-shield-check"></i> {{GATE_BADGE_TEXT}}</span>
     </header>
 
     <div class="page-shell">
@@ -272,9 +278,9 @@
                 <div id="scrollStepBox" style="{{SCROLL_STEP_STYLE}}">
                     <button type="button" id="scrollDownBtn" class="action-btn btn-generate" onclick="scrollToGenerateSection()">
                         <i class="fa-solid fa-angles-down"></i>
-                        <span>Scroll Down to Get File</span>
+                        <span>{{SCROLL_BTN_TEXT}}</span>
                     </button>
-                    <p class="step-hint">Step 1 of 2 • Scroll down below to unlock your Telegram link</p>
+                    <p class="step-hint">{{GATE_NOTICE_HTML}}</p>
                 </div>
             </section>
 
@@ -292,14 +298,14 @@
                 <div id="stepStartBox" style="{{STEP_START_STYLE}}">
                     <button type="button" id="generateBtn" class="action-btn btn-generate" onclick="startVerification()">
                         <i class="fa-solid fa-bolt"></i>
-                        <span>Tap to Generate File Link</span>
+                        <span>{{GENERATE_BTN_TEXT}}</span>
                     </button>
                     <div class="progress-preview">
                         <div class="progress-track">
                             <div class="progress-fill" style="width: 0%;"></div>
                         </div>
                         <div class="timer-caption">
-                            <i class="fa-regular fa-clock"></i> Unlocking in <span class="sec">{{TIMER_SECONDS}}s</span> after tap
+                            {{TIMER_HINT_HTML}}
                         </div>
                     </div>
                 </div>
@@ -322,9 +328,14 @@
                 <div id="unlockBox" style="{{UNLOCK_STYLE}}">
                     <a id="botUnlockBtn" href="{{INSTANT_BOT_HREF}}" class="action-btn btn-unlock">
                         <i class="fa-brands fa-telegram"></i>
-                        <span>Open in Bot &amp; Get File</span>
+                        <span>{{UNLOCK_BTN_TEXT}}</span>
                     </a>
                 </div>
+
+                <a href="{{JOIN_PREMIUM_URL}}" class="action-btn btn-vip">
+                    <i class="fa-solid fa-crown"></i>
+                    <span>Skip All Ads — Join Premium VIP</span>
+                </a>
 
                 <div id="gateError" class="error-text"></div>
             </section>
@@ -485,6 +496,14 @@
             document.getElementById('stepStartBox').style.display = 'none';
             document.getElementById('timerBox').style.display = 'block';
             document.getElementById('gateError').style.display = 'none';
+
+            if (!TOTAL_WAIT || Number(TOTAL_WAIT) <= 0) {
+                document.getElementById('progressFill').style.width = '100%';
+                document.getElementById('secLeft').textContent = '0s';
+                document.getElementById('timerLabel').textContent = 'Finalizing Telegram link...';
+                requestUnlock();
+                return;
+            }
 
             let elapsedMs = 0;
             const totalMs = Math.max(1, TOTAL_WAIT) * 1000;

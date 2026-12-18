@@ -96,8 +96,9 @@ def build_gate_url(
     protect: bool = False,
     preview: bool = False,
     base_url: str = "",
+    purpose: str = "file",
 ) -> str:
-    """Create signed 1-Page Ad Gate URL (`https://<domain>/f/<payload>.<sig>`).
+    """Create signed 1-Page Gate URL (`/f/<tok>` or `/verify/<tok>`).
 
     Falls back to direct Telegram deep link if no public gate domain is configured.
     """
@@ -107,6 +108,7 @@ def build_gate_url(
             file_bot_username, target_type, target_id, protect=protect
         )
 
+    purpose_clean = "verify" if (purpose or "").strip().lower() == "verify" else "file"
     payload: dict[str, Any] = {
         "k": str(target_type or "file"),
         "v": str(target_id or ""),
@@ -114,13 +116,39 @@ def build_gate_url(
         "p": 1 if protect else 0,
         "t": int(time.time()),
     }
+    if purpose_clean == "verify":
+        payload["m"] = "verify"
     if preview:
         payload["x"] = 1
 
     raw_json = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     b64 = _b64_encode(raw_json)
     sig = _sign(b64, digest_bytes=12)
-    return f"{resolved_base}/f/{b64}.{sig}"
+    route_seg = "verify" if purpose_clean == "verify" else "f"
+    return f"{resolved_base}/{route_seg}/{b64}.{sig}"
+
+
+def build_verify_url(
+    target_type: str,
+    target_id: str,
+    *,
+    file_bot_username: str = "",
+    user_id: int | None = 0,
+    protect: bool = False,
+    preview: bool = False,
+    base_url: str = "",
+) -> str:
+    """Convenience wrapper for Step-1 12-hour Account Verification gate URL (`/verify/...`)."""
+    return build_gate_url(
+        target_type,
+        target_id,
+        file_bot_username=file_bot_username,
+        user_id=user_id,
+        protect=protect,
+        preview=preview,
+        base_url=base_url,
+        purpose="verify",
+    )
 
 
 def decode_gate_token(token: str, max_age_seconds: int = 86400) -> dict[str, Any] | None:
@@ -144,10 +172,10 @@ def decode_gate_token(token: str, max_age_seconds: int = 86400) -> dict[str, Any
 
 
 def create_render_challenge(gate_token: str, wait_seconds: int) -> str:
-    """Create a signed page-render challenge enforcing minimum timer wait before minting unlock ID."""
+    """Create a signed page-render challenge enforcing configured timer wait before minting unlock ID."""
     payload = {
         "g": (gate_token or "").strip(),
-        "w": max(1, int(wait_seconds)),
+        "w": max(0, int(wait_seconds)),
         "r": int(time.time()),
         "n": secrets.token_hex(4),
     }
@@ -175,7 +203,8 @@ def verify_render_challenge(
     try:
         ch = json.loads(_b64_decode(b64).decode("utf-8"))
         rendered_at = float(ch.get("r", 0) or 0)
-        required_wait = max(1, int(ch.get("w", 8) or 8))
+        raw_w = ch.get("w", 8)
+        required_wait = max(0, int(8 if raw_w is None else raw_w))
         gate_token = str(ch.get("g") or "")
     except Exception:
         return False, None, 0
@@ -185,11 +214,12 @@ def verify_render_challenge(
     if elapsed < -5 or elapsed > max_age_seconds:
         return False, None, 0
 
-    # Allow 1s network/JS jitter tolerance
-    min_required = max(1, required_wait - 1)
-    if elapsed < min_required:
-        remaining = int(max(1, round(min_required - elapsed)))
-        return False, None, remaining
+    # Allow 1s network/JS jitter tolerance; 0s quick-gate unlocks immediately after click
+    if required_wait > 0:
+        min_required = max(1, required_wait - 1)
+        if elapsed < min_required:
+            remaining = int(max(1, round(min_required - elapsed)))
+            return False, None, remaining
 
     gate_data = decode_gate_token(gate_token, max_age_seconds=86400)
     if not gate_data:
@@ -216,6 +246,7 @@ async def mint_unlock_token(gate_data: dict[str, Any], ttl_seconds: int = 1800) 
         "_id": unlock_id,
         "target_type": str(gate_data.get("k") or "file"),
         "target_id": str(gate_data.get("v") or ""),
+        "purpose": "verify" if str(gate_data.get("m") or "") == "verify" else "file",
         "user_id": int(gate_data.get("u") or 0),
         "protect": bool(gate_data.get("p")),
         "preview": bool(gate_data.get("x")),
@@ -340,6 +371,19 @@ def verify_home_ad_token(token: str | None) -> bool:
     return _verify_sig("adp:home", token, digest_bytes=8)
 
 
+def create_stream_privilege_token(msg_id: int | str, kind: str) -> str:
+    """Mint signed entitlement token (`noad` for VIP, `grace` for new-user Monetag skip)."""
+    safe_kind = "noad" if kind == "noad" else "grace"
+    return _sign(f"priv:{safe_kind}:{int(msg_id)}", digest_bytes=8)
+
+
+def verify_stream_privilege_token(msg_id: int | str, kind: str, token: str | None) -> bool:
+    if not token:
+        return False
+    safe_kind = "noad" if kind == "noad" else "grace"
+    return _verify_sig(f"priv:{safe_kind}:{int(msg_id)}", token, digest_bytes=8)
+
+
 async def check_user_prime_safe(user_id: int | None) -> bool:
     """Safely check Prime status across bots without crashing if legacy DB is disconnected."""
     if not user_id:
@@ -351,6 +395,26 @@ async def check_user_prime_safe(user_id: int | None) -> bool:
     except Exception:
         pass
     return False
+
+
+async def get_gate_requirement_for_request(
+    user_id: int | None,
+    *,
+    admin_ids: Any = None,
+    precomputed_is_prime: bool | None = None,
+    ignore_verify_pass: bool = False,
+) -> str:
+    is_prime = (
+        bool(precomputed_is_prime)
+        if precomputed_is_prime is not None
+        else await check_user_prime_safe(user_id)
+    )
+    return await runtime_config.get_user_gate_requirement(
+        user_id,
+        admin_ids=admin_ids,
+        is_prime=is_prime,
+        ignore_verify_pass=ignore_verify_pass,
+    )
 
 
 async def should_gate_request(

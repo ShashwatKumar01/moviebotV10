@@ -61,6 +61,7 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
         text="<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
     )
     _schedule_single_file_cleanup(lazy_file, lzzz, file_id)
+    await runtime_config.consume_fresh_grace_use(user_id)
 
     await stream_helper.send_stream_post_for_file(
         client,
@@ -121,6 +122,7 @@ async def _send_all_files_to_user(client, user_id: int, files, protect: bool = F
             pass
 
     stream_helper.schedule_background_task(_auto_cleanup_all())
+    await runtime_config.consume_fresh_grace_use(user_id)
 
     if sent_stream_items:
         await stream_helper.send_stream_post_for_files(
@@ -175,6 +177,7 @@ async def _deliver_batch(client, message_or_query, user_id: int, batch_id: str):
             continue
         await asyncio.sleep(1)
     await sts.delete()
+    await runtime_config.consume_fresh_grace_use(user_id)
 
 
 async def _deliver_dstore(client, message_or_query, chat_id: int, b_string: str):
@@ -220,16 +223,17 @@ async def _deliver_dstore(client, message_or_query, chat_id: int, b_string: str)
     await sts.delete()
 
 
-async def send_ad_gate_prompt(client, user_id: int, mention: str, target_type: str, target_id: str, protect: bool = False):
+async def send_ad_gate_prompt(
+    client,
+    user_id: int,
+    mention: str,
+    target_type: str,
+    target_id: str,
+    protect: bool = False,
+    *,
+    gate_mode: str = "file",
+):
     bot_uname = str(temp.U_NAME or "").strip().lstrip("@")
-    gate_url = ad_gate.build_gate_url(
-        target_type,
-        target_id,
-        file_bot_username=bot_uname,
-        user_id=user_id,
-        protect=protect,
-    )
-    timer_s = runtime_config.get_ads_timer_seconds()
     details_line = ""
     if target_type in ("file", "files"):
         try:
@@ -243,23 +247,85 @@ async def send_ad_gate_prompt(client, user_id: int, mention: str, target_type: s
         except Exception:
             pass
 
+    if gate_mode == "verify":
+        v_timer = runtime_config.get_verify_timer_seconds()
+        v_hours = runtime_config.get_verify_pass_hours()
+        verify_url = ad_gate.build_verify_url(
+            target_type,
+            target_id,
+            file_bot_username=bot_uname,
+            user_id=user_id,
+            protect=protect,
+        )
+        text = (
+            f"🔐 <b>Verification Required ({v_hours} Hours)</b>\n"
+            f"{details_line}\n"
+            f"Just open below and wait for <b>{v_timer} seconds</b> — just <b>2 simple steps</b> of {v_timer} seconds.\n"
+            f"✅ After completion, we will <b>not ask for this verification for the next {v_hours} hours</b>.\n"
+            "❤️ <i>To keep this bot free forever we require your support.</i>\n\n"
+            "━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🔐 <b>वेरिफिकेशन ज़रूरी ({v_hours} घंटे के लिए)</b>\n"
+            f"नीचे दिए गए बटन को खोलें और केवल <b>{v_timer} सेकंड</b> इंतज़ार करें (2 आसान स्टेप्स)।\n"
+            f"✅ पूरा होने पर अगले <b>{v_hours} घंटे</b> तक आपसे दोबारा वेरिफिकेशन नहीं मांगा जाएगा।\n"
+            "❤️ <i>बॉट को हमेशा फ्री रखने के लिए आपका सहयोग ज़रूरी है!</i>"
+        )
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton(f"✅ Verify Now ({v_timer}s)", url=verify_url)],
+            [InlineKeyboardButton("👑 Skip Ads Forever — Join Premium", callback_data="prem:home")],
+        ])
+        verify_banner = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "assets",
+            "verification_banner.jpg",
+        )
+        if os.path.exists(verify_banner):
+            try:
+                await client.send_photo(
+                    chat_id=user_id,
+                    photo=verify_banner,
+                    caption=text,
+                    reply_markup=kb,
+                    parse_mode=enums.ParseMode.HTML,
+                )
+                return
+            except Exception as exc:
+                logger.debug("Verification banner send failed, using text fallback: %s", exc)
+        await client.send_message(
+            chat_id=user_id,
+            text=text,
+            reply_markup=kb,
+            parse_mode=enums.ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+        return
+
+    gate_url = ad_gate.build_gate_url(
+        target_type,
+        target_id,
+        file_bot_username=bot_uname,
+        user_id=user_id,
+        protect=protect,
+        purpose="file",
+    )
+    timer_s = runtime_config.get_ads_timer_seconds()
     wait_tag = f" ({timer_s}s)" if timer_s > 0 else ""
     text = (
         f"👋 <b>Hey {mention}!</b>\n"
         f"{details_line}\n"
-        f"⚡ <b>Quick File Link{wait_tag}:</b>\n"
-        "Tap the button below to get your movie file directly in the bot.\n\n"
+        f"📂 <b>Your File Link Ready{wait_tag}:</b>\n"
+        "Tap the button below to open the link page &amp; get your file directly in the bot.\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
-        f"⚡ <b>तेज़ मूवी लिंक{wait_tag}:</b>\n"
+        f"📂 <b>आपका मूवी लिंक तैयार है{wait_tag}:</b>\n"
         "नीचे दिए गए बटन पर क्लिक करें और तुरंत अपनी मूवी फाइल पाएं!"
     )
-    btn_label = f"🔓 Unlock & Get File ({timer_s}s)" if timer_s > 0 else "🔓 Unlock & Get File"
+    btn_label = f"📂 Your File Link Here ({timer_s}s)" if timer_s > 0 else "📂 Your File Link Here"
     await client.send_message(
         chat_id=user_id,
         text=text,
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton(btn_label, url=gate_url)
-        ]]),
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton(btn_label, url=gate_url)],
+            [InlineKeyboardButton("👑 Join Premium (No Ads)", callback_data="prem:home")],
+        ]),
         parse_mode=enums.ParseMode.HTML,
         disable_web_page_preview=True,
     )
@@ -340,7 +406,9 @@ async def start(client, message):
         return
 
     try:
-        if not await db.is_user_exist(message.from_user.id):
+        was_existing = await db.is_user_exist(message.from_user.id)
+        await runtime_config.register_new_user_grace(message.from_user.id, is_new_user=not was_existing)
+        if not was_existing:
             await db.add_user(message.from_user.id, message.from_user.first_name)
             if LOG_CHANNEL:
                 try:
@@ -349,6 +417,11 @@ async def start(client, message):
                     logger.warning("Error logging PM user to LOG_CHANNEL: %s", exc)
     except Exception as exc:
         logger.warning("Error in user registration: %s", exc)
+
+    if len(message.command) == 2 and message.command[1].strip().lower() in ("premium", "vip", "plan", "plans"):
+        from util.premium_service import open_premium_menu
+        await open_premium_menu(client, message)
+        return
 
     # If plain /start (or /start help/subscribe/error/okay), directly display start text & menu without gating
     if len(message.command) != 2 or message.command[1] in ["subscribe", "error", "okay", "help"]:
@@ -415,8 +488,8 @@ async def start(client, message):
         file_id = data
         pre = ""
 
-    # Unlocked via 1-Page Ad Gate (/start go_<unlock_id>)
-    if pre == "go":
+    # Unlocked via 1-Page Gate (/start go_<unlock_id> or 12h verification /start gv_<unlock_id>)
+    if pre in ("go", "gv"):
         status, tok = await ad_gate.consume_unlock_token(file_id, message.from_user.id)
         if status != "ok" or not tok:
             err_msg = (
@@ -425,30 +498,38 @@ async def start(client, message):
                 else "⏰ This unlock link has expired or was already used. Please open the file button again."
             )
             return await message.reply_text(err_msg)
-        if runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
+        is_verify = pre == "gv" or tok.get("purpose") == "verify"
+        if is_verify or runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
             await runtime_config.grant_verify_pass(message.from_user.id)
+            if is_verify:
+                hrs = runtime_config.get_verify_pass_hours()
+                await message.reply_text(
+                    f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>. Delivering your file now...",
+                    parse_mode=enums.ParseMode.HTML,
+                )
         await deliver_unlocked_token_payload(client, message, tok)
         return
 
     user_id = message.from_user.id
-    needs_ad_gate = await ad_gate.should_gate_request(user_id, admin_ids=ADMINS)
+    gate_mode = await ad_gate.get_gate_requirement_for_request(user_id, admin_ids=ADMINS)
+    needs_ad_gate = gate_mode != "none"
 
     if data.split("-", 1)[0] == "BATCH":
         batch_id = data.split("-", 1)[1]
         if needs_ad_gate:
-            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "batch", batch_id)
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "batch", batch_id, gate_mode=gate_mode)
         await _deliver_batch(client, message, user_id, batch_id)
         return
     elif data.split("-", 1)[0] == "DSTORE":
         b_string = data.split("-", 1)[1]
         if needs_ad_gate:
-            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "dstore", b_string)
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "dstore", b_string, gate_mode=gate_mode)
         await _deliver_dstore(client, message, message.chat.id, b_string)
         return
 
     if data.startswith("sendfiles"):
         if needs_ad_gate:
-            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "allfiles", file_id)
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "allfiles", file_id, protect=(pre == 'filep'), gate_mode=gate_mode)
         files = temp.GETALL.get(file_id)
         if not files:
             return await message.reply('<b><i>ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !</b></i>')
@@ -457,14 +538,14 @@ async def start(client, message):
 
     elif data.startswith("short"):
         if needs_ad_gate:
-            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "file", file_id)
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "file", file_id, gate_mode=gate_mode)
         if await _send_single_media_to_user(client, user_id, file_id, protect=False):
             return
         return await message.reply('No such file exist.')
 
     elif data.startswith("all"):
         if needs_ad_gate:
-            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "allfiles", file_id, protect=(pre == 'filep'))
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "allfiles", file_id, protect=(pre == 'filep'), gate_mode=gate_mode)
         files = temp.GETALL.get(file_id)
         if not files:
             return await message.reply('<b><i>ɴᴏ ꜱᴜᴄʜ ꜰɪʟᴇ ᴇxɪꜱᴛꜱ !</b></i>')
@@ -480,10 +561,11 @@ async def start(client, message):
                 "file",
                 file_id,
                 protect=(pre in ('filep', 'filesp')),
+                gate_mode=gate_mode,
             )
     else:
         if needs_ad_gate:
-            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "file", file_id)
+            return await send_ad_gate_prompt(client, user_id, message.from_user.mention, "file", file_id, gate_mode=gate_mode)
 
     files_ = await get_file_details(file_id)
     if not files_:
@@ -922,41 +1004,7 @@ async def prime_user(client, message):
         logging.error(f"Error editing message: {e}")
         await aa.edit_text("Failed to send the user list.")
 
-@Client.on_message(filters.command("myplan"))
-async def myplan(client, message):
-    user = message.from_user.mention 
-    user_id = message.from_user.id
-    data = await db.get_user(message.from_user.id)  # Convert the user_id to integer
-    if data and data.get("expiry_time"):
-        #expiry_time = datetime.datetime.now() + datetime.timedelta(seconds=data)
-        expiry = data.get("expiry_time") 
-        expiry_ist = expiry.astimezone(pytz.timezone("Asia/Kolkata"))
-        expiry_str_in_ist = expiry.astimezone(pytz.timezone("Asia/Kolkata")).strftime("%d-%m-%Y\n⏱️ ᴇxᴘɪʀʏ ᴛɪᴍᴇ : %I:%M:%S %p")            
-        # Calculate time difference
-        current_time = datetime.datetime.now(pytz.timezone("Asia/Kolkata"))
-        time_left = expiry_ist - current_time
-            
-        # Calculate days, hours, and minutes
-        days = time_left.days
-        hours, remainder = divmod(time_left.seconds, 3600)
-        minutes, seconds = divmod(remainder, 60)
-            
-        # Format time left as a string
-        time_left_str = f"{days} ᴅᴀʏꜱ, {hours} ʜᴏᴜʀꜱ, {minutes} ᴍɪɴᴜᴛᴇꜱ"
-        await message.reply_text(f"👑 ᴘʀɪᴍᴇ ᴜꜱᴇʀ ᴅᴀᴛᴀ :\n\n👤 Name : {user}\n⚡ ID : <code>{user_id}</code>\n⏰ Time Left : {time_left_str}\n⌛️ Exp Date : {expiry_str_in_ist}")   
-    else:
-        await message.reply_text(f"ʜᴇʏ {user},\n\nʏᴏᴜ ᴅᴏ ɴᴏᴛ ʜᴀᴠᴇ ᴀɴʏ ᴀᴄᴛɪᴠᴇ ᴘʀɪᴍᴇ ᴘʟᴀɴs, ɪꜰ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴛᴀᴋᴇ ᴘʀɪᴍᴇ ᴛʜᴇɴ ᴄʟɪᴄᴋ ᴏɴ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ 👇",
-	reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💸 ᴄʜᴇᴄᴋᴏᴜᴛ ᴘʀɪᴍᴇ ᴘʟᴀɴꜱ 💸", callback_data='seeplans')]]))			 
-
-@Client.on_message(filters.command("plan"))
-async def plan(client, message):
-    user_id = message.from_user.id 
-    users = message.from_user.mention 
-    btn = [[
-	
-        InlineKeyboardButton("📲 ꜱᴇɴᴅ ᴘᴀʏᴍᴇɴᴛ ꜱᴄʀᴇᴇɴꜱʜᴏᴛ ʜᴇʀᴇ", url=f"https://t.me/{ADMIN_USRNM}")],[InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ ❌", callback_data="close_data")
-    ]]
-    await message.reply_photo(photo="https://graph.org/file/55a5392f88ec5a4bd3379.jpg", caption=script.PLANS_TXT.format(message.from_user.mention, UPI_ID, QR_CODE_IMG), reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
+# Legacy /myplan & /plan removed here — handled cleanly by plugins/admin_plugin.py -> util/premium_service.py
 
 @Client.on_message(filters.command("shortlink"))
 async def shortlink(bot, message):

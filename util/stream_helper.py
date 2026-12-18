@@ -108,8 +108,10 @@ def build_stream_urls(
     fallback_base_url: str = "",
     requester_user_id: int | None = None,
     admin_ids: Any = None,
+    is_prime: bool = False,
+    is_grace: bool = False,
 ) -> tuple[str, str]:
-    """Build `(browser_url, miniapp_url)` respecting configured domain and Admin Test tokens."""
+    """Build `(browser_url, miniapp_url)` respecting configured domain, VIP zero-ad & Admin Test tokens."""
     resolved_base = runtime_config.get_gate_base_url(fallback_base_url) or fallback_base_url
     base = resolved_base if resolved_base.endswith("/") else f"{resolved_base}/"
     encoded_name = quote_plus(raw_name or "Media_File")
@@ -123,7 +125,11 @@ def build_stream_urls(
             except (TypeError, ValueError):
                 pass
 
-    if (
+    if is_prime:
+        browser_url += f"&noad={ad_gate.create_stream_privilege_token(log_msg_id, 'noad')}"
+    elif is_grace:
+        browser_url += f"&grace={ad_gate.create_stream_privilege_token(log_msg_id, 'grace')}"
+    elif (
         runtime_config.is_ads_enabled()
         and runtime_config.is_web_ads_enabled()
         and runtime_config.is_ads_admin_only()
@@ -244,6 +250,15 @@ async def create_stream_entry(
     if not file_hash:
         return None
 
+    is_prime_user = False
+    is_grace_user = False
+    if requester_user_id is not None:
+        is_prime_user = await ad_gate.check_user_prime_safe(requester_user_id)
+        if not is_prime_user:
+            is_grace_user = await runtime_config.is_fresh_grace_user(requester_user_id)
+            if is_grace_user:
+                await runtime_config.consume_fresh_grace_use(requester_user_id)
+
     browser_url, miniapp_url = build_stream_urls(
         log_msg.id,
         file_hash,
@@ -251,6 +266,8 @@ async def create_stream_entry(
         fallback_base_url=eff_url,
         requester_user_id=requester_user_id,
         admin_ids=eff_admins,
+        is_prime=is_prime_user,
+        is_grace=is_grace_user,
     )
 
     share_url = (

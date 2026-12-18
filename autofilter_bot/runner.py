@@ -56,6 +56,8 @@ async def start_primary_bot(
 
     # 4. Register modular handlers
     register_admin_commands(app, config, db)
+    from util.premium_service import register_premium_handlers
+    register_premium_handlers(app, bot_role="primary", extra_admins=config.admin_ids)
     register_channel_watcher(app, config, db)
     register_release_explorer(app, config, db)
     register_broadcast(app, config, db)
