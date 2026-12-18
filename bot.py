@@ -111,11 +111,11 @@ async def Lazy_start():
     try:
         from util import premium_service, stream_helper
         stream_helper.schedule_background_task(
-            premium_service.sync_recent_pending_razorpay_payments(LazyPrincessBot)
+            premium_service.sync_recent_pending_razorpay_payments(LazyPrincessBot, bot_role="secondary")
         )
         if primary_app:
             stream_helper.schedule_background_task(
-                premium_service.sync_recent_pending_razorpay_payments(primary_app)
+                premium_service.sync_recent_pending_razorpay_payments(primary_app, bot_role="primary")
             )
     except Exception as exc:
         logging.debug("Pending payment startup sync note: %s", exc)

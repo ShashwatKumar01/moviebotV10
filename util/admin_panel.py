@@ -261,12 +261,17 @@ def _build_timings_view() -> tuple[str, InlineKeyboardMarkup]:
 
 
 def _build_prem_admin_view() -> tuple[str, InlineKeyboardMarkup]:
+    from util import premium_service
     sales_on = runtime_config.is_premium_sales_enabled()
     fsub_bypass = runtime_config.is_fsub_bypass_premium()
     plans = runtime_config.get_premium_plans(enabled_only=False)
     active_cnt = sum(1 for p in plans if p.get("enabled", True))
     methods = runtime_config.get_pay_methods()
-    enabled_gws = sum(1 for v in methods.values() if v)
+    live_gws = sum(1 for k in methods if premium_service.is_gateway_configured(k))
+    rzp_st = "✅" if premium_service.is_gateway_configured("razorpay_qr") else "⚙️"
+    pp_st = "✅" if premium_service.is_gateway_configured("paypal") else "⚙️"
+    stars_st = "✅" if premium_service.is_gateway_configured("stars") else "❌"
+    crypto_st = "✅" if premium_service.is_gateway_configured("crypto") else "⚙️"
     sup = runtime_config.get_payment_contact("support_username", "Not Set")
 
     text = (
@@ -274,7 +279,8 @@ def _build_prem_admin_view() -> tuple[str, InlineKeyboardMarkup]:
         f"• <b>Premium Checkout (/premium):</b> {'✅ ON' if sales_on else '❌ OFF'}\n"
         f"• <b>VIP Force-Sub Bypass:</b> {'✅ Bypassed (VIP)' if fsub_bypass else '❌ Checked'}\n"
         f"• <b>Configured Plans:</b> <code>{active_cnt}/{len(plans)} active</code>\n"
-        f"• <b>Payment Gateways Enabled:</b> <code>{enabled_gws}/{len(methods)}</code>\n"
+        f"• <b>Live Gateways:</b> <code>{live_gws}/{len(methods)}</code> "
+        f"(RZP {rzp_st} | PayPal {pp_st} | Stars {stars_st} | Crypto {crypto_st})\n"
         f"• <b>Support Handle:</b> <code>@{_html.escape(sup.lstrip('@'))}</code>"
     )
     kb = InlineKeyboardMarkup([

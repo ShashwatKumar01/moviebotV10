@@ -2183,6 +2183,54 @@ class TestAutoFilterCore(unittest.TestCase):
                 with patch.object(premium_service, "LabeledPrice", None):
                     self.assertFalse(premium_service.is_gateway_configured("stars"))
 
+                # Razorpay QR & PayPal checkout detection, PayPal verification & cancel flow
+                with patch.dict(os.environ, {
+                    "RAZORPAY_KEY_ID": "rzp_test_123",
+                    "RAZORPAY_KEY_SECRET": "sec_123",
+                    "PAYPAL_CLIENT_ID": "pp_id_123",
+                    "PAYPAL_CLIENT_SECRET": "pp_sec_123",
+                }):
+                    q_pp = MockCallbackQuery()
+                    q_pp.from_user = SimpleNamespace(id=555, username="adm")
+                    q_pp.answer = AsyncMock()
+                    q_pp.message = MagicMock()
+                    q_pp.message.edit_text = AsyncMock()
+                    q_pp.data = "adm:gw_tog:paypal"
+                    await admin_panel.handle_admin_callback(MagicMock(), q_pp, extra_admins={555})
+                    self.assertTrue(runtime_config.get_pay_methods()["paypal"])
+                    self.assertTrue(premium_service.is_gateway_configured("razorpay_qr"))
+                    self.assertTrue(premium_service.is_gateway_configured("paypal"))
+                    gw_kb = premium_service._build_gateway_kb(plans[1])
+                    gw_btns = [btn.callback_data for row in gw_kb.inline_keyboard for btn in row if btn.callback_data]
+                    self.assertTrue(any(c.startswith("prem:pay:razorpay_qr:") for c in gw_btns))
+                    self.assertTrue(any(c.startswith("prem:pay:paypal:") for c in gw_btns))
+
+                await premium_service._create_payment_record(
+                    pay_ref="ref_pp_1", user_id=777, plan_id="1m", plan_label="1 Month VIP",
+                    days=30, amount=0.50, currency="USD", gateway="paypal", bot_role="primary",
+                    order_id="PP_ORD_1", metadata={"paypal_order_id": "PP_ORD_1", "expires_at": 9999999999.0},
+                )
+                with patch.object(premium_service, "_paypal_get_or_capture", AsyncMock(return_value=(True, "CAP_1"))):
+                    res_pp = await premium_service._verify_and_fulfill_paypal(None, "ref_pp_1")
+                    self.assertEqual(res_pp, "paid")
+                    res_pp_2 = await premium_service._verify_and_fulfill_paypal(None, "ref_pp_1")
+                    self.assertEqual(res_pp_2, "already_paid")
+
+                await premium_service._create_payment_record(
+                    pay_ref="ref_can_1", user_id=888, plan_id="1m", plan_label="1 Month VIP",
+                    days=30, amount=30, currency="INR", gateway="razorpay_qr", bot_role="secondary",
+                    order_id="qr_1", metadata={"qr_code_id": "qr_1", "expires_at": 9999999999.0},
+                )
+                q_can = MockCallbackQuery()
+                q_can.from_user = SimpleNamespace(id=888, username="u")
+                q_can.answer = AsyncMock()
+                q_can.message = MagicMock()
+                q_can.message.delete = AsyncMock()
+                q_can.data = "prem:cancel:ref_can_1"
+                await premium_service.handle_premium_callback(MagicMock(), q_can, bot_role="secondary")
+                self.assertEqual((await premium_service.get_payment_by_ref("ref_can_1"))["status"], "cancelled")
+                self.assertEqual(await premium_service._verify_and_fulfill_razorpay(None, "ref_can_1"), "cancelled")
+
         asyncio.run(_exercise())
         premium_service._MEM_PAYMENTS.clear()
         runtime_config.reset_runtime_state_for_tests()

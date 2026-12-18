@@ -81,6 +81,13 @@ def _env_str(key: str, default: str = "") -> str:
     return (os.getenv(key) or default).strip()
 
 
+def _env_bool(key: str, default: bool = True) -> bool:
+    raw = os.getenv(key)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on", "y", "enable")
+
+
 def is_gateway_configured(gateway_key: str) -> bool:
     """Return True if gateway is enabled in /admin AND required credentials/details exist."""
     methods = runtime_config.get_pay_methods()
@@ -253,21 +260,29 @@ async def claim_payment_session(
     return True
 
 
-async def _mark_payment_rejected(pay_ref: str, reason: str = "") -> None:
+async def _mark_payment_status(pay_ref: str, new_status: str, reason: str = "") -> None:
     now = time.time()
     rec = _MEM_PAYMENTS.get(pay_ref)
-    if rec is not None:
-        rec.update({"status": "rejected", "updated_at": now})
-        rec.setdefault("metadata", {})["reject_reason"] = reason
+    if rec is not None and rec.get("status") == "pending":
+        rec.update({"status": new_status, "updated_at": now})
+        if reason:
+            rec.setdefault("metadata", {})["status_reason"] = reason
     db = runtime_config.get_runtime_db()
     if db is not None:
         try:
+            updates: dict[str, Any] = {"status": new_status, "updated_at": now}
+            if reason:
+                updates["metadata.reject_reason" if new_status == "rejected" else "metadata.status_reason"] = reason
             await db[_PAYMENTS_COLLECTION].update_one(
                 {"pay_ref": pay_ref, "status": "pending"},
-                {"$set": {"status": "rejected", "metadata.reject_reason": reason, "updated_at": now}},
+                {"$set": updates},
             )
         except Exception:
             pass
+
+
+async def _mark_payment_rejected(pay_ref: str, reason: str = "") -> None:
+    await _mark_payment_status(pay_ref, "rejected", reason=reason)
 
 
 # =========================
@@ -414,6 +429,16 @@ async def activate_premium_subscription(
 # Gateway API Calls (Razorpay & PayPal & QR Crop)
 # =========================
 
+def _aiohttp_session(timeout_seconds: float = 20.0) -> aiohttp.ClientSession:
+    """Create a resilient aiohttp session (uses ThreadedResolver so Windows & Linux both work)."""
+    timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+    try:
+        connector = aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())
+        return aiohttp.ClientSession(connector=connector, timeout=timeout)
+    except Exception:
+        return aiohttp.ClientSession(timeout=timeout)
+
+
 def _razorpay_headers() -> dict[str, str]:
     kid = _env_str("RAZORPAY_KEY_ID")
     sec = _env_str("RAZORPAY_KEY_SECRET")
@@ -423,19 +448,19 @@ def _razorpay_headers() -> dict[str, str]:
     return {"Authorization": f"Basic {tok}", "Content-Type": "application/json"}
 
 
-async def _rzp_create_upi_qr(user_id: int, amount_inr: int, pay_ref: str, plan_label: str) -> dict[str, Any]:
+async def _rzp_create_upi_qr(user_id: int, amount_inr: float, pay_ref: str, plan_label: str) -> dict[str, Any]:
     close_at = int(time.time() + _PAYMENT_SESSION_TTL)
     payload: dict[str, Any] = {
         "type": "upi_qr",
         "usage": "single_use",
         "fixed_amount": True,
-        "payment_amount": int(round(amount_inr * 100)),
+        "payment_amount": int(round(float(amount_inr) * 100)),
         "close_by": close_at,
         "description": f"VIP #{pay_ref[:8]} ({plan_label[:24]})",
         "notes": {"user_id": str(user_id), "pay_ref": pay_ref, "plan": plan_label},
     }
     headers = _razorpay_headers()
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
+    async with _aiohttp_session(20.0) as sess:
         async with sess.post("https://api.razorpay.com/v1/payments/qr_codes", headers=headers, json=payload) as resp:
             body = await resp.text()
             if resp.status < 400:
@@ -450,9 +475,9 @@ async def _rzp_create_upi_qr(user_id: int, amount_inr: int, pay_ref: str, plan_l
             raise RuntimeError(f"Razorpay QR error: {resp.status} {body[:250]}")
 
 
-async def _rzp_create_payment_link(user_id: int, amount_inr: int, pay_ref: str, plan_label: str) -> dict[str, Any]:
+async def _rzp_create_payment_link(user_id: int, amount_inr: float, pay_ref: str, plan_label: str) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "amount": int(round(amount_inr * 100)),
+        "amount": int(round(float(amount_inr) * 100)),
         "currency": "INR",
         "accept_partial": False,
         "description": f"iMovies VIP - {plan_label}",
@@ -463,7 +488,7 @@ async def _rzp_create_payment_link(user_id: int, amount_inr: int, pay_ref: str, 
         "notes": {"user_id": str(user_id), "pay_ref": pay_ref, "plan": plan_label},
     }
     headers = _razorpay_headers()
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
+    async with _aiohttp_session(20.0) as sess:
         async with sess.post("https://api.razorpay.com/v1/payment_links", headers=headers, json=payload) as resp:
             body = await resp.text()
             if resp.status < 400:
@@ -479,7 +504,7 @@ async def _rzp_create_payment_link(user_id: int, amount_inr: int, pay_ref: str, 
 
 
 async def _rzp_get_qr(qr_id: str) -> dict[str, Any]:
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as sess:
+    async with _aiohttp_session(15.0) as sess:
         async with sess.get(f"https://api.razorpay.com/v1/payments/qr_codes/{qr_id}", headers=_razorpay_headers()) as resp:
             body = await resp.text()
             if resp.status >= 400:
@@ -488,7 +513,7 @@ async def _rzp_get_qr(qr_id: str) -> dict[str, Any]:
 
 
 async def _rzp_get_payment_link(link_id: str) -> dict[str, Any]:
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as sess:
+    async with _aiohttp_session(15.0) as sess:
         async with sess.get(f"https://api.razorpay.com/v1/payment_links/{link_id}", headers=_razorpay_headers()) as resp:
             body = await resp.text()
             if resp.status >= 400:
@@ -523,17 +548,21 @@ def _crop_clean_qr(raw_bytes: bytes) -> bytes:
 
 
 async def _download_clean_qr(image_url: str) -> io.BytesIO:
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
+    async with _aiohttp_session(20.0) as sess:
         async with sess.get(image_url, headers={"User-Agent": "iMoviesMagic/1.0"}) as resp:
             if resp.status >= 400:
                 raise RuntimeError(f"QR download failed: {resp.status}")
             raw_bytes = await resp.read()
-    try:
-        cropped = _crop_clean_qr(raw_bytes)
-    except Exception:
-        cropped = raw_bytes
+    cropped = raw_bytes
+    if _env_bool("RAZORPAY_CLEAN_QR_ONLY", True):
+        try:
+            cropped = _crop_clean_qr(raw_bytes)
+        except Exception as exc:
+            logger.debug("Clean QR crop skipped: %s", exc)
+            cropped = raw_bytes
     bio = io.BytesIO(cropped)
     bio.name = "upi_qr.png"
+    bio.seek(0)
     return bio
 
 
@@ -550,7 +579,7 @@ async def _paypal_access_token() -> str:
     if not cid or not sec:
         raise RuntimeError("PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET not configured.")
     auth = base64.b64encode(f"{cid}:{sec}".encode()).decode()
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
+    async with _aiohttp_session(20.0) as sess:
         async with sess.post(
             f"{_paypal_base_url()}/v1/oauth2/token",
             headers={"Authorization": f"Basic {auth}", "Content-Type": "application/x-www-form-urlencoded"},
@@ -577,7 +606,7 @@ async def _paypal_create_order(user_id: int, amount_usd: float, pay_ref: str, pl
         }],
         "application_context": {"brand_name": "iMovies VIP", "landing_page": "NO_PREFERENCE", "user_action": "PAY_NOW"},
     }
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
+    async with _aiohttp_session(20.0) as sess:
         async with sess.post(
             f"{_paypal_base_url()}/v2/checkout/orders",
             headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
@@ -592,7 +621,7 @@ async def _paypal_create_order(user_id: int, amount_usd: float, pay_ref: str, pl
 async def _paypal_get_or_capture(order_id: str) -> tuple[bool, str]:
     tok = await _paypal_access_token()
     hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
+    async with _aiohttp_session(20.0) as sess:
         async with sess.get(f"{_paypal_base_url()}/v2/checkout/orders/{order_id}", headers=hdrs) as resp:
             info = json.loads(await resp.text()) if resp.status < 400 else {}
         status = (info.get("status") or "").upper()
@@ -662,6 +691,8 @@ async def _verify_and_fulfill_razorpay(client: Client | None, pay_ref: str, *, i
             if rec.get("status") == "paid":
                 await _delete_payment_post_now(client, pay_ref)
                 return "already_paid"
+            if rec.get("status") in ("cancelled", "rejected"):
+                return "cancelled"
             meta = rec.get("metadata") or {}
             qr_id = meta.get("qr_code_id", "")
             link_id = meta.get("payment_link_id", "")
@@ -693,6 +724,8 @@ async def _verify_and_fulfill_razorpay(client: Client | None, pay_ref: str, *, i
                     return "expired"
                 return "not_paid"
 
+            if qr_id and not payment_id:
+                payment_id = f"rzp_qr_{qr_id}"
             if payment_id and await is_payment_id_already_fulfilled(payment_id, exclude_pay_ref=pay_ref):
                 await _delete_payment_post_now(client, pay_ref)
                 return "duplicate"
@@ -723,6 +756,73 @@ async def _verify_and_fulfill_razorpay(client: Client | None, pay_ref: str, *, i
         _IN_FLIGHT_VERIFICATIONS.discard(pay_ref)
 
 
+async def _verify_and_fulfill_paypal(client: Client | None, pay_ref: str, *, ignore_expiry: bool = False) -> str:
+    if pay_ref in _IN_FLIGHT_VERIFICATIONS:
+        return "in_flight"
+    _IN_FLIGHT_VERIFICATIONS.add(pay_ref)
+    try:
+        rec = await get_payment_by_ref(pay_ref)
+        if not rec:
+            return "not_found"
+        uid = int(rec["user_id"])
+        async with _get_user_lock(uid):
+            rec = await get_payment_by_ref(pay_ref)
+            if not rec:
+                return "not_found"
+            if rec.get("status") == "paid":
+                await _delete_payment_post_now(client, pay_ref)
+                return "already_paid"
+            if rec.get("status") in ("cancelled", "rejected"):
+                return "cancelled"
+            if rec.get("status") in ("cancelled", "rejected"):
+                return "cancelled"
+            meta = rec.get("metadata") or {}
+            oid = meta.get("paypal_order_id", "") or rec.get("order_id", "")
+            ok = False
+            cap_id = ""
+            if oid:
+                try:
+                    ok, cap_id = await _paypal_get_or_capture(oid)
+                except Exception as exc:
+                    logger.warning("PayPal check error (%s): %s", pay_ref, exc)
+
+            if not ok:
+                exp_at = float(meta.get("expires_at") or 0)
+                if not ignore_expiry and exp_at and time.time() > exp_at:
+                    await _delete_payment_post_now(client, pay_ref)
+                    return "expired"
+                return "not_paid"
+
+            if cap_id and await is_payment_id_already_fulfilled(cap_id, exclude_pay_ref=pay_ref):
+                await _delete_payment_post_now(client, pay_ref)
+                return "duplicate"
+
+            claimed = await claim_payment_session(
+                pay_ref=pay_ref,
+                payment_id=cap_id or oid or f"pp_{uuid.uuid4().hex[:8]}",
+                gateway="paypal",
+            )
+            await _delete_payment_post_now(client, pay_ref)
+            if not claimed:
+                return "already_paid"
+
+            await activate_premium_subscription(
+                client,
+                user_id=uid,
+                plan_label=rec.get("plan_label", "VIP"),
+                days=int(rec.get("days", 30)),
+                amount=rec["amount"],
+                currency="USD",
+                gateway="PayPal",
+                pay_ref=pay_ref,
+                username=rec.get("username", ""),
+                full_name=rec.get("full_name", ""),
+            )
+            return "paid"
+    finally:
+        _IN_FLIGHT_VERIFICATIONS.discard(pay_ref)
+
+
 def _start_razorpay_poller(client: Client, pay_ref: str) -> None:
     async def _poll() -> None:
         for _ in range(93):
@@ -731,34 +831,64 @@ def _start_razorpay_poller(client: Client, pay_ref: str) -> None:
             if not rec or rec.get("status") != "pending":
                 return
             st = await _verify_and_fulfill_razorpay(client, pay_ref, ignore_expiry=True)
-            if st in ("paid", "already_paid", "duplicate", "not_found"):
+            if st in ("paid", "already_paid", "duplicate", "cancelled", "not_found"):
                 return
 
     stream_helper.schedule_background_task(_poll())
 
 
-async def sync_recent_pending_razorpay_payments(client: Client | None, days_back: int = 7) -> int:
-    """Recover pending Razorpay QR/Link orders on bot restart."""
+def _start_paypal_poller(client: Client, pay_ref: str) -> None:
+    async def _poll() -> None:
+        for _ in range(75):
+            await asyncio.sleep(12)
+            rec = await get_payment_by_ref(pay_ref)
+            if not rec or rec.get("status") != "pending":
+                return
+            st = await _verify_and_fulfill_paypal(client, pay_ref, ignore_expiry=True)
+            if st in ("paid", "already_paid", "duplicate", "cancelled", "not_found"):
+                return
+
+    stream_helper.schedule_background_task(_poll())
+
+
+async def sync_recent_pending_razorpay_payments(
+    client: Client | None,
+    days_back: int = 7,
+    *,
+    bot_role: str | None = None,
+) -> int:
+    """Recover pending Razorpay QR/Link and PayPal orders on bot restart."""
     db = runtime_config.get_runtime_db()
     if db is None:
         return 0
     cutoff = time.time() - (days_back * 86400)
+    query_filter: dict[str, Any] = {
+        "gateway": {"$in": ["razorpay_qr", "razorpay_link", "paypal"]},
+        "status": "pending",
+        "created_at": {"$gte": cutoff},
+    }
+    if bot_role:
+        query_filter["bot_role"] = bot_role
     try:
-        docs = await db[_PAYMENTS_COLLECTION].find({
-            "gateway": {"$in": ["razorpay_qr", "razorpay_link"]},
-            "status": "pending",
-            "created_at": {"$gte": cutoff},
-        }).to_list(length=100)
+        docs = await db[_PAYMENTS_COLLECTION].find(query_filter).to_list(length=100)
     except Exception:
         return 0
     fulfilled = 0
     for d in docs:
         ref = d.get("pay_ref")
-        if ref:
+        gw = d.get("gateway", "")
+        if not ref:
+            continue
+        if gw == "paypal":
+            res = await _verify_and_fulfill_paypal(client, ref, ignore_expiry=True)
+        else:
             res = await _verify_and_fulfill_razorpay(client, ref, ignore_expiry=True)
-            if res == "paid":
-                fulfilled += 1
+        if res == "paid":
+            fulfilled += 1
     return fulfilled
+
+
+sync_recent_pending_payments = sync_recent_pending_razorpay_payments
 
 
 # =========================
@@ -809,6 +939,26 @@ def _build_premium_plans_kb(plans: list[dict[str, Any]], *, show_buy: bool = Tru
         InlineKeyboardButton("🔄 My VIP Status", callback_data="prem:home"),
         InlineKeyboardButton("🗑 Close", callback_data="prem:close"),
     ])
+    return InlineKeyboardMarkup(rows)
+
+
+def _build_checkout_action_kb(
+    pay_ref: str,
+    *,
+    action_button: InlineKeyboardButton | None = None,
+    support_username: str = "",
+) -> InlineKeyboardMarkup:
+    """Build standard checkout keyboard (optional Pay URL, I Have Paid, Support + Cancel)."""
+    rows: list[list[InlineKeyboardButton]] = []
+    if action_button is not None:
+        rows.append([action_button])
+    rows.append([InlineKeyboardButton("✅ I Have Paid", callback_data=f"prem:chk:{pay_ref}")])
+    footer: list[InlineKeyboardButton] = []
+    sup = (support_username or "").strip().lstrip("@")
+    if sup:
+        footer.append(InlineKeyboardButton("💬 24/7 Support", url=f"https://t.me/{sup}"))
+    footer.append(InlineKeyboardButton("❌ Cancel", callback_data=f"prem:cancel:{pay_ref}"))
+    rows.append(footer)
     return InlineKeyboardMarkup(rows)
 
 
@@ -963,7 +1113,7 @@ async def handle_premium_callback(
             await query.answer("⏳ Generating UPI QR...")
             wait_m = await query.message.reply_text("⏳ <i>Creating Instant UPI QR code...</i>", parse_mode=ParseMode.HTML)
             try:
-                qr = await _rzp_create_upi_qr(uid, int(plan["price_inr"]), pay_ref, plan["label"])
+                qr = await _rzp_create_upi_qr(uid, float(plan["price_inr"]), pay_ref, plan["label"])
                 qr_id = qr["id"]
                 img_url = qr.get("image_url", "")
                 if not img_url:
@@ -975,16 +1125,15 @@ async def handle_premium_callback(
                     order_id=qr_id, username=user.username or "", full_name=user.first_name or "",
                     metadata={"qr_code_id": qr_id, "expires_at": time.time() + _PAYMENT_SESSION_TTL},
                 )
-                kb = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("✅ I Have Paid", callback_data=f"prem:chk:{pay_ref}")],
-                    [InlineKeyboardButton("❌ Cancel", callback_data="prem:home")],
-                ])
+                kb = _build_checkout_action_kb(pay_ref, support_username=support)
                 cap = (
-                    f"👑 <b>iMovies VIP — {_html.escape(plan['label'])}</b>\n"
+                    f"👑 <b>iMovies VIP — {_html.escape(plan['label'])} ({int(plan['days'])} Days)</b>\n"
                     f"💰 <b>Amount:</b> <code>₹{plan['price_inr']}</code>\n"
                     f"🔑 <b>Ref:</b> <code>{pay_ref}</code>\n\n"
-                    "1. Scan QR with GPay / PhonePe / Paytm / BHIM.\n"
-                    f"2. Pay exact <b>₹{plan['price_inr']}</b>.\n"
+                    "<b>➡️ Pay using UPI QR (Scan &amp; Pay)</b>\n"
+                    "1. Save / Screenshot this QR code.\n"
+                    "2. Open GPay / PhonePe / Paytm / BHIM &amp; pay exact "
+                    f"<b>₹{plan['price_inr']}</b>.\n"
                     "3. VIP activates <b>automatically in ~10s</b> (or tap <b>✅ I Have Paid</b>).\n\n"
                     f"⏳ <i>Auto-expires in 15 minutes.</i>{sup_line}"
                 )
@@ -1002,7 +1151,7 @@ async def handle_premium_callback(
             await query.answer("⏳ Creating payment link...")
             wait_m = await query.message.reply_text("⏳ <i>Creating checkout link...</i>", parse_mode=ParseMode.HTML)
             try:
-                lnk = await _rzp_create_payment_link(uid, int(plan["price_inr"]), pay_ref, plan["label"])
+                lnk = await _rzp_create_payment_link(uid, float(plan["price_inr"]), pay_ref, plan["label"])
                 short_url = lnk.get("short_url", "")
                 link_id = lnk.get("id", "")
                 if not short_url:
@@ -1013,11 +1162,11 @@ async def handle_premium_callback(
                     order_id=link_id, username=user.username or "", full_name=user.first_name or "",
                     metadata={"payment_link_id": link_id, "expires_at": time.time() + _PAYMENT_SESSION_TTL},
                 )
-                kb = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🔐 Open Payment Link", url=short_url)],
-                    [InlineKeyboardButton("✅ I Have Paid", callback_data=f"prem:chk:{pay_ref}")],
-                    [InlineKeyboardButton("❌ Cancel", callback_data="prem:home")],
-                ])
+                kb = _build_checkout_action_kb(
+                    pay_ref,
+                    action_button=InlineKeyboardButton("🔐 Open Payment Link", url=short_url),
+                    support_username=support,
+                )
                 post = await query.message.reply_text(
                     f"💳 <b>Pay via Cards / UPI / NetBanking</b>\n\n"
                     f"👑 <b>Plan:</b> {_html.escape(plan['label'])} (<code>₹{plan['price_inr']}</code>)\n"
@@ -1060,6 +1209,7 @@ async def handle_premium_callback(
 
         if gw == "paypal":
             await query.answer("⏳ Creating PayPal checkout...")
+            wait_m = await query.message.reply_text("⏳ <i>Generating PayPal checkout link... Please wait.</i>", parse_mode=ParseMode.HTML)
             try:
                 order = await _paypal_create_order(uid, float(plan["price_usd"]), pay_ref, plan["label"])
                 oid = order.get("id", "")
@@ -1072,22 +1222,29 @@ async def handle_premium_callback(
                     order_id=oid, username=user.username or "", full_name=user.first_name or "",
                     metadata={"paypal_order_id": oid, "expires_at": time.time() + _PAYMENT_SESSION_TTL},
                 )
-                kb = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🅿️ Pay via PayPal", url=approve_url)],
-                    [InlineKeyboardButton("✅ I Have Paid", callback_data=f"prem:chk:{pay_ref}")],
-                    [InlineKeyboardButton("❌ Cancel", callback_data="prem:home")],
-                ])
-                await query.message.reply_text(
-                    f"🅿️ <b>PayPal Checkout</b>\n\n"
-                    f"👑 <b>Plan:</b> {_html.escape(plan['label'])}\n"
+                kb = _build_checkout_action_kb(
+                    pay_ref,
+                    action_button=InlineKeyboardButton("🅿️ Open PayPal to Pay", url=approve_url),
+                    support_username=support,
+                )
+                post = await query.message.reply_text(
+                    f"🅿️ <b>Pay with PayPal</b>\n\n"
+                    f"👑 <b>Plan:</b> {_html.escape(plan['label'])} ({int(plan['days'])} Days)\n"
                     f"💵 <b>Amount:</b> <code>${plan['price_usd']} USD</code>\n"
                     f"🔑 <b>Ref:</b> <code>{pay_ref}</code>\n\n"
-                    f"Complete payment on PayPal then tap <b>✅ I Have Paid</b>.{sup_line}",
+                    "1. Tap <b>🅿️ Open PayPal to Pay</b> and approve in browser.\n"
+                    "2. VIP activates automatically or tap <b>✅ I Have Paid</b>.\n\n"
+                    f"⏳ <i>Valid for 15 minutes.</i>{sup_line}",
                     reply_markup=kb,
                     parse_mode=ParseMode.HTML,
                 )
+                await _update_payment_metadata(pay_ref, {"post_chat_id": post.chat.id, "post_message_id": post.id})
+                _schedule_payment_post_cleanup(client, post.chat.id, post.id, pay_ref)
+                _start_paypal_poller(client, pay_ref)
+                await wait_m.delete()
             except Exception as exc:
-                await query.message.reply_text(f"❌ PayPal error: <code>{_html.escape(str(exc))}</code>", parse_mode=ParseMode.HTML)
+                logger.warning("PayPal checkout failed: %s", exc)
+                await wait_m.edit_text(f"❌ PayPal error: <code>{_html.escape(str(exc))}</code>", parse_mode=ParseMode.HTML)
             return
 
         if gw in ("crypto", "manual_upi"):
@@ -1132,6 +1289,20 @@ async def handle_premium_callback(
             await _update_payment_metadata(pay_ref, {"post_chat_id": post.chat.id, "post_message_id": post.id})
             return
 
+    if data.startswith("prem:cancel:"):
+        pay_ref = data.split(":", 2)[2].strip()
+        await _mark_payment_status(pay_ref, "cancelled", reason="Cancelled by user")
+        await _delete_payment_post_now(client, pay_ref)
+        try:
+            await query.message.delete()
+        except RPCError:
+            pass
+        try:
+            await query.answer("Payment session cancelled.")
+        except RPCError:
+            pass
+        return
+
     if data.startswith("prem:chk:"):
         pay_ref = data.split(":", 2)[2].strip()
         rec = await get_payment_by_ref(pay_ref)
@@ -1142,33 +1313,26 @@ async def handle_premium_callback(
             await query.answer("✅ Already verified & VIP active!", show_alert=True)
             return
         gw = rec.get("gateway", "")
-        if gw in ("razorpay_qr", "razorpay_link"):
+        if gw in ("razorpay_qr", "razorpay_link", "paypal"):
             await query.answer("🔄 Checking payment...")
-            res = await _verify_and_fulfill_razorpay(client, pay_ref)
-            if res == "paid":
+            if gw == "paypal":
+                res = await _verify_and_fulfill_paypal(client, pay_ref)
+                not_paid_msg = "❌ PayPal payment not approved yet. Complete payment in browser then tap <b>✅ I Have Paid</b> again."
+            else:
+                res = await _verify_and_fulfill_razorpay(client, pay_ref)
+                not_paid_msg = "⏳ Payment not received yet. Complete UPI payment and wait 10s or tap <b>✅ I Have Paid</b> again."
+            if res in ("paid", "already_paid"):
                 return
-            if res == "expired":
+            if res == "in_flight":
+                await query.message.reply_text("⏳ Verification is already in progress, please wait a few seconds.")
+            elif res == "duplicate":
+                await query.message.reply_text("⚠️ This transaction was already fulfilled on another session.")
+            elif res == "cancelled":
+                await query.message.reply_text("🛑 This payment session was cancelled. Tap /premium to start a new one.")
+            elif res == "expired":
                 await query.message.reply_text("⌛ Session expired. Tap /premium to generate a new payment.")
-            elif res == "not_paid":
-                await query.message.reply_text("⏳ Payment not received yet. Complete UPI payment and wait 10s or tap Check again.")
-            return
-        if gw == "paypal":
-            await query.answer("🔄 Verifying PayPal...")
-            oid = (rec.get("metadata") or {}).get("paypal_order_id", "")
-            ok, cap_id = await _paypal_get_or_capture(oid)
-            if not ok:
-                await query.message.reply_text("❌ PayPal payment not approved yet. Please approve it first.")
-                return
-            if cap_id and await is_payment_id_already_fulfilled(cap_id, exclude_pay_ref=pay_ref):
-                await query.answer("⚠️ Duplicate PayPal transaction.", show_alert=True)
-                return
-            if await claim_payment_session(pay_ref=pay_ref, payment_id=cap_id or oid, gateway="paypal"):
-                await _delete_payment_post_now(client, pay_ref)
-                await activate_premium_subscription(
-                    client, user_id=int(rec["user_id"]), plan_label=rec["plan_label"],
-                    days=int(rec["days"]), amount=rec["amount"], currency="USD",
-                    gateway="PayPal", pay_ref=pay_ref, username=rec.get("username", ""), full_name=rec.get("full_name", ""),
-                )
+            else:
+                await query.message.reply_text(not_paid_msg, parse_mode=ParseMode.HTML)
             return
 
     if data.startswith("prem:proof:"):
