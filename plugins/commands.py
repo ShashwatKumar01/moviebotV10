@@ -55,6 +55,52 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
     files_ = await get_file_details(file_id)
     if not files_:
         return False
+
+
+async def complete_verify_and_advance(
+    client,
+    user_id: int,
+    mention: str,
+    target_type: str,
+    target_id: str,
+    *,
+    protect: bool = False,
+) -> None:
+    """Grant 12h verification pass, delete the prompt card, and advance to OnlineMP4 Gate 2 or file delivery."""
+    await runtime_config.grant_verify_pass(user_id)
+    await ad_gate.pop_and_delete_verify_prompt(client, user_id)
+    hrs = runtime_config.get_verify_pass_hours()
+    next_gate = await ad_gate.get_gate_requirement_for_request(user_id, admin_ids=ADMINS)
+    if next_gate == "file" and target_type != "test":
+        await client.send_message(
+            chat_id=user_id,
+            text=(
+                f"✅ <b>Verification Complete!</b>\n\n"
+                f"No more verification will be asked for the next <b>{hrs} hours</b>.\n\n"
+                "<i>Now tap below once to get your movie file link:</i>"
+            ),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        await send_ad_gate_prompt(
+            client,
+            user_id,
+            mention,
+            target_type,
+            target_id,
+            protect=protect,
+            gate_mode="file",
+        )
+        return
+    await client.send_message(
+        chat_id=user_id,
+        text=f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>. Delivering your file now...",
+        parse_mode=enums.ParseMode.HTML,
+    )
+    await deliver_unlocked_token_payload(
+        client,
+        int(user_id),
+        {"target_type": target_type, "target_id": target_id, "protect": protect},
+    )
     files = files_[0]
     title = files.file_name
     size = get_size(files.file_size)
@@ -145,7 +191,11 @@ async def _send_all_files_to_user(client, user_id: int, files, protect: bool = F
 
 
 async def _deliver_batch(client, message_or_query, user_id: int, batch_id: str):
-    reply_fn = message_or_query.message.reply_text if isinstance(message_or_query, CallbackQuery) else message_or_query.reply
+    reply_fn = (
+        (lambda txt: client.send_message(user_id, txt))
+        if isinstance(message_or_query, int)
+        else (message_or_query.message.reply_text if isinstance(message_or_query, CallbackQuery) else message_or_query.reply)
+    )
     sts = await reply_fn("Please wait")
     msgs = BATCH_FILES.get(batch_id)
     if not msgs:
@@ -191,7 +241,11 @@ async def _deliver_batch(client, message_or_query, user_id: int, batch_id: str):
 
 
 async def _deliver_dstore(client, message_or_query, chat_id: int, b_string: str):
-    reply_fn = message_or_query.message.reply_text if isinstance(message_or_query, CallbackQuery) else message_or_query.reply
+    reply_fn = (
+        (lambda txt: client.send_message(chat_id, txt))
+        if isinstance(message_or_query, int)
+        else (message_or_query.message.reply_text if isinstance(message_or_query, CallbackQuery) else message_or_query.reply)
+    )
     sts = await reply_fn("Please wait")
     decoded = (base64.urlsafe_b64decode(b_string + "=" * (-len(b_string) % 4))).decode("ascii")
     try:
@@ -258,7 +312,6 @@ async def send_ad_gate_prompt(
             pass
 
     if gate_mode == "verify":
-        v_timer = runtime_config.get_verify_timer_seconds()
         v_hours = runtime_config.get_verify_pass_hours()
         verify_url = ad_gate.build_verify_url(
             target_type,
@@ -270,19 +323,18 @@ async def send_ad_gate_prompt(
         text = (
             f"🔐 <b>Verification Required ({v_hours} Hours)</b>\n"
             f"{details_line}\n"
-            f"Just open below and wait for <b>{v_timer} seconds</b> — just <b>2 simple steps</b> of {v_timer} seconds.\n"
-            f"✅ After completion, we will <b>not ask for this verification for the next {v_hours} hours</b>.\n"
+            f"Tap below to verify — it unlocks automatically and we will <b>not ask again for the next {v_hours} hours</b>.\n"
             "❤️ <i>To keep this bot free forever we require your support.</i>\n\n"
             "━━━━━━━━━━━━━━━━━━━━━\n"
             f"🔐 <b>वेरिफिकेशन ज़रूरी ({v_hours} घंटे के लिए)</b>\n"
-            f"नीचे दिए गए बटन को खोलें और केवल <b>{v_timer} सेकंड</b> इंतज़ार करें (2 आसान स्टेप्स)।\n"
-            f"✅ पूरा होने पर अगले <b>{v_hours} घंटे</b> तक आपसे दोबारा वेरिफिकेशन नहीं मांगा जाएगा।\n"
+            "नीचे दिए गए बटन को खोलें — पूरा होते ही अपने-आप अनलॉक हो जाएगा।\n"
+            f"✅ अगले <b>{v_hours} घंटे</b> तक आपसे दोबारा वेरिफिकेशन नहीं मांगा जाएगा।\n"
             "❤️ <i>बॉट को हमेशा फ्री रखने के लिए आपका सहयोग ज़रूरी है!</i>"
         )
         verify_btn = (
-            InlineKeyboardButton(f"✅ Verify Now ({v_timer}s)", web_app=WebAppInfo(url=verify_url))
+            InlineKeyboardButton(f"🔓 Verify Now ({v_hours}h)", web_app=WebAppInfo(url=verify_url))
             if verify_url.startswith("https://")
-            else InlineKeyboardButton(f"✅ Verify Now ({v_timer}s)", url=verify_url)
+            else InlineKeyboardButton(f"🔓 Verify Now ({v_hours}h)", url=verify_url)
         )
         kb = InlineKeyboardMarkup([
             [verify_btn],
@@ -292,25 +344,28 @@ async def send_ad_gate_prompt(
             "assets",
             "verification_banner.jpg",
         )
+        sent_prompt = None
         if os.path.exists(verify_banner):
             try:
-                await client.send_photo(
+                sent_prompt = await client.send_photo(
                     chat_id=user_id,
                     photo=verify_banner,
                     caption=text,
                     reply_markup=kb,
                     parse_mode=enums.ParseMode.HTML,
                 )
-                return
             except Exception as exc:
                 logger.debug("Verification banner send failed, using text fallback: %s", exc)
-        await client.send_message(
-            chat_id=user_id,
-            text=text,
-            reply_markup=kb,
-            parse_mode=enums.ParseMode.HTML,
-            disable_web_page_preview=True,
-        )
+        if sent_prompt is None:
+            sent_prompt = await client.send_message(
+                chat_id=user_id,
+                text=text,
+                reply_markup=kb,
+                parse_mode=enums.ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        if sent_prompt is not None and getattr(sent_prompt, "id", None):
+            ad_gate.set_verify_prompt_msg(user_id, getattr(sent_prompt.chat, "id", user_id), sent_prompt.id)
         return
 
     gate_url = ad_gate.build_gate_url(
@@ -346,9 +401,8 @@ async def send_ad_gate_prompt(
 
 
 async def deliver_unlocked_token_payload(client, message_or_query, tok: dict) -> bool:
-    """Deliver the file/bundle represented by a redeemed `go_<unlock_id>` token."""
-    user = message_or_query.from_user
-    user_id = int(user.id)
+    """Deliver the file/bundle represented by a redeemed `go_<unlock_id>` or `gv_<unlock_id>` token."""
+    user_id = int(message_or_query) if isinstance(message_or_query, int) else int(message_or_query.from_user.id)
     target_type = str(tok.get("target_type") or "file")
     target_id = str(tok.get("target_id") or "")
     protect = bool(tok.get("protect"))
@@ -389,6 +443,52 @@ async def deliver_unlocked_token_payload(client, message_or_query, tok: dict) ->
         return True
 
     return False
+
+
+async def complete_verify_and_advance(
+    client,
+    user_id: int,
+    mention: str,
+    target_type: str,
+    target_id: str,
+    *,
+    protect: bool = False,
+) -> None:
+    """Grant 12h verification pass, delete the prompt card, and advance to OnlineMP4 Gate 2 or file delivery."""
+    await runtime_config.grant_verify_pass(user_id)
+    await ad_gate.pop_and_delete_verify_prompt(client, user_id)
+    hrs = runtime_config.get_verify_pass_hours()
+    next_gate = await ad_gate.get_gate_requirement_for_request(user_id, admin_ids=ADMINS)
+    if next_gate == "file" and target_type != "test":
+        await client.send_message(
+            chat_id=user_id,
+            text=(
+                f"✅ <b>Verification Complete!</b>\n\n"
+                f"No more verification will be asked for the next <b>{hrs} hours</b>.\n\n"
+                "<i>Now tap below once to get your movie file link:</i>"
+            ),
+            parse_mode=enums.ParseMode.HTML,
+        )
+        await send_ad_gate_prompt(
+            client,
+            user_id,
+            mention,
+            target_type,
+            target_id,
+            protect=protect,
+            gate_mode="file",
+        )
+        return
+    await client.send_message(
+        chat_id=user_id,
+        text=f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>. Delivering your file now...",
+        parse_mode=enums.ParseMode.HTML,
+    )
+    await deliver_unlocked_token_payload(
+        client,
+        int(user_id),
+        {"target_type": target_type, "target_id": target_id, "protect": protect},
+    )
 
 @Client.on_message(filters.command("start") & filters.incoming)
 async def start(client, message):
@@ -514,28 +614,15 @@ async def start(client, message):
             return await message.reply_text(err_msg)
         is_verify = pre == "gv" or tok.get("purpose") == "verify"
         if is_verify:
-            await runtime_config.grant_verify_pass(message.from_user.id)
-            hrs = runtime_config.get_verify_pass_hours()
-            next_gate = await ad_gate.get_gate_requirement_for_request(message.from_user.id, admin_ids=ADMINS)
-            if next_gate == "file" and str(tok.get("target_type") or "file") != "test":
-                await message.reply_text(
-                    f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>.\n\n<i>Now tap below once to get your movie file link:</i>",
-                    parse_mode=enums.ParseMode.HTML,
-                )
-                await send_ad_gate_prompt(
-                    client,
-                    message.from_user.id,
-                    message.from_user.mention,
-                    str(tok.get("target_type") or "file"),
-                    str(tok.get("target_id") or ""),
-                    protect=bool(tok.get("protect")),
-                    gate_mode="file",
-                )
-                return
-            await message.reply_text(
-                f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>. Delivering your file now...",
-                parse_mode=enums.ParseMode.HTML,
+            await complete_verify_and_advance(
+                client,
+                message.from_user.id,
+                message.from_user.mention,
+                str(tok.get("target_type") or "file"),
+                str(tok.get("target_id") or ""),
+                protect=bool(tok.get("protect")),
             )
+            return
         await deliver_unlocked_token_payload(client, message, tok)
         return
 

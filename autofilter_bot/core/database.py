@@ -270,6 +270,13 @@ class Database:
         except Exception:
             return False
 
+    async def is_known_user(self, user_id: int) -> bool:
+        """Return True if user_id already exists in bot_users collection."""
+        try:
+            return (await self.users.find_one({"_id": int(user_id)}, {"_id": 1})) is not None
+        except Exception:
+            return False
+
     async def save_user(self, user_id: int, username: str | None = None, first_name: str = "") -> None:
         """Upsert a bot user into bot_users collection for broadcasting."""
         try:

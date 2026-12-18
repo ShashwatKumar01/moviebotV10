@@ -26,8 +26,8 @@ def register_admin_commands(app: Client, config: Config, db: Database) -> None:
         if user:
             from util import runtime_config
             if user.id not in runtime_config._USER_GRACE_CACHE:
-                existing_pri = await db.bot_users.find_one({"user_id": int(user.id)}, {"_id": 1})
-                await runtime_config.register_new_user_grace(user.id, is_new_user=(existing_pri is None))
+                is_known = await db.is_known_user(user.id)
+                await runtime_config.register_new_user_grace(user.id, is_new_user=not is_known)
             await db.save_user(user.id, user.username, user.first_name)
 
         # Handle deep links like /start getfile-Kappi-Squad-S01, /start rel_movie_123, /start new, /start premium

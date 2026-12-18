@@ -1493,8 +1493,10 @@ class TestAutoFilterCore(unittest.TestCase):
                 v_tok, v_data, file_name="Test.Movie.720p.mkv", file_size="1.2 GB", file_bot_username="iMoviesMagic_Bot", mode="verify"
             ))
             self.assertIn("12 Hours", v_html)
-            self.assertIn("15s", v_html)
+            self.assertIn("Verifying Access...", v_html)
+            self.assertIn("runGate()", "".join(v_html.split()))
             self.assertIn("show_12508981", v_html)
+            self.assertNotIn("15s", v_html)
             self.assertNotIn("OnlineMP4", v_html)
             self.assertNotIn("<script>pop()</script>", v_html)
             self.assertNotIn("<div>TOP</div>", v_html)
@@ -1666,8 +1668,22 @@ class TestAutoFilterCore(unittest.TestCase):
                 v_kb = sent_call.kwargs["reply_markup"]
                 self.assertEqual(len(v_kb.inline_keyboard), 1)
                 self.assertIn("Verify Now", v_kb.inline_keyboard[0][0].text)
+                self.assertNotIn("15s", v_kb.inline_keyboard[0][0].text)
                 self.assertIsNotNone(v_kb.inline_keyboard[0][0].web_app)
                 run_sync(runtime_config.update_runtime_config({"gate_base_url": ""}))
+
+                # Default Monetag Zone is pre-configured to 12508981 even before /admin save
+                runtime_config.reset_runtime_state_for_tests()
+                self.assertEqual(runtime_config.get_monetag_zone_id(), "12508981")
+                self.assertEqual(runtime_config.get_monetag_sdk_fn(), "show_12508981")
+
+                # Primary Bot Database exposes is_known_user (never nonexistent db.bot_users)
+                from autofilter_bot.core.database import Database
+                self.assertTrue(hasattr(Database, "is_known_user"))
+                with open("autofilter_bot/bot/admin_commands.py", "r", encoding="utf-8") as af, \
+                        open("autofilter_bot/bot/autofilter.py", "r", encoding="utf-8") as pf:
+                    self.assertNotIn("db.bot_users", af.read())
+                    self.assertNotIn("db.bot_users", pf.read())
 
             with open("plugins/commands.py", "r", encoding="utf-8") as cf:
                 cmd_src = cf.read()

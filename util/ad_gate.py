@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 _UNLOCK_COLLECTION = "ad_unlock_tokens"
 _UNLOCK_MEM_CACHE: dict[str, dict[str, Any]] = {}
+_VERIFY_PROMPT_MSGS: dict[int, tuple[int, int]] = {}
 _INDEX_ENSURED: bool = False
 
 
@@ -496,7 +497,26 @@ async def get_file_url_builder_for_user(
     return _builder
 
 
+def set_verify_prompt_msg(user_id: int, chat_id: int, message_id: int) -> None:
+    """Remember the Gate-1 verification prompt message so Mini App completion can clean it up."""
+    if user_id and chat_id and message_id:
+        _VERIFY_PROMPT_MSGS[int(user_id)] = (int(chat_id), int(message_id))
+
+
+async def pop_and_delete_verify_prompt(client: Any, user_id: int) -> None:
+    """Delete any tracked Gate-1 verification prompt message silently."""
+    item = _VERIFY_PROMPT_MSGS.pop(int(user_id), None)
+    if not item or client is None:
+        return
+    chat_id, msg_id = item
+    try:
+        await client.delete_messages(chat_id, msg_id)
+    except Exception:
+        pass
+
+
 def reset_ad_gate_state_for_tests() -> None:
     global _INDEX_ENSURED
     _UNLOCK_MEM_CACHE.clear()
+    _VERIFY_PROMPT_MSGS.clear()
     _INDEX_ENSURED = False

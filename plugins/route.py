@@ -256,10 +256,35 @@ async def gate_unlock_api_handler(request: web.Request):
 
     unlock_id = await ad_gate.mint_unlock_token(gate_data)
     file_bot = _resolve_file_bot_username()
-    prefix = "gv_" if str(gate_data.get("m") or "") == "verify" else "go_"
+    is_verify = str(gate_data.get("m") or "") == "verify"
+    prefix = "gv_" if is_verify else "go_"
     bot_url = f"https://t.me/{file_bot}?start={prefix}{unlock_id}"
+
+    auto_dispatched = False
+    uid = int(gate_data.get("u") or 0)
+    if is_verify and uid > 0 and getattr(LazyPrincessBot, "is_connected", False) is True:
+        status, tok = await ad_gate.consume_unlock_token(unlock_id, uid)
+        if status == "ok" and tok:
+            auto_dispatched = True
+
+            async def _push_verified_step() -> None:
+                try:
+                    from plugins.commands import complete_verify_and_advance
+                    await complete_verify_and_advance(
+                        LazyPrincessBot,
+                        uid,
+                        "Friend",
+                        str(tok.get("target_type") or "file"),
+                        str(tok.get("target_id") or ""),
+                        protect=bool(tok.get("protect")),
+                    )
+                except Exception as exc:
+                    logging.warning("Background verify dispatch failed: %s", exc)
+
+            stream_helper.schedule_background_task(_push_verified_step())
+
     return web.json_response(
-        {"ok": True, "bot_url": bot_url},
+        {"ok": True, "auto_dispatched": auto_dispatched, "bot_url": "" if auto_dispatched else bot_url},
         headers={"Cache-Control": "no-store"},
     )
 

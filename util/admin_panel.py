@@ -156,14 +156,19 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
     stream_mode, stream_short, _ = _stream_mode_meta()
     first_ad = runtime_config.get_player_first_ad_seconds()
     rep_ad = runtime_config.get_player_repeat_ad_seconds()
-    m_zone = runtime_config.get_monetag_zone_id() or "Not Set"
+    m_zone = runtime_config.get_monetag_zone_id() or "OFF"
+    aud_note = (
+        "\n⚠️ <i>Test Mode ON: Users ko Gate 1 / Ads dikhane ke liye Audience ko 🌍 LIVE karo.</i>"
+        if (ads_on and admin_only)
+        else ""
+    )
 
     text = (
         "💰 <b>Ads, Verification &amp; Mode Controls</b>\n\n"
         f"• <b>Master Ads:</b> {'✅ ON' if ads_on else '❌ OFF (Sab ads band — Adsterra + Monetag)'}\n"
-        f"• <b>Audience:</b> {'🧪 Admin Test Only' if admin_only else '🌍 All Users (LIVE)'}\n"
+        f"• <b>Audience:</b> {'🧪 Admin Test Only' if admin_only else '🌍 All Users (LIVE)'}{aud_note}\n"
         f"• <b>Popunder:</b> {'🔥 ON' if pop_on else '❌ OFF'} | <b>Web Banners:</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
-        f"• <b>Gate 1 — Monetag Verify ({v_hours}h):</b> {'✅ ON' if vgate_on else '❌ OFF'} (<code>{v_timer}s</code>)\n"
+        f"• <b>Gate 1 — Monetag Verify ({v_hours}h):</b> {'✅ ON' if vgate_on else '❌ OFF'} <i>(Auto Monetag SDK)</i>\n"
         f"• <b>Gate 2 — OnlineMP4 Adsterra (Per File):</b> {'✅ ON' if fgate_on else '❌ OFF'} (<code>{timer_s}s</code>)\n"
         f"• <b>Monetag Zone ID:</b> <code>{_html.escape(m_zone)}</code>\n"
         f"• <b>Fresh User Grace:</b> {'✅ ON' if grace_on else '❌ OFF'} "
@@ -182,14 +187,12 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton(f"Web Banners: {'✅ ON' if web_ads else '❌ OFF'}", callback_data="adm:ads_toggle_web"),
         ],
         [
-            InlineKeyboardButton(f"🔐 Monetag Verify: {'✅ ON' if vgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_vgate"),
+            InlineKeyboardButton(f"🔐 Monetag Verify ({v_hours}h): {'✅ ON' if vgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_vgate"),
             InlineKeyboardButton(f"📂 OnlineMP4 Gate: {'✅ ON' if fgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_fgate"),
         ],
         [
-            InlineKeyboardButton(f"Verify: {v_hours}h", callback_data="adm:ads_cycle_vh"),
-            InlineKeyboardButton(f"{'✅ ' if v_timer == 10 else ''}V:10s", callback_data="adm:ads_set_vt:10"),
-            InlineKeyboardButton(f"{'✅ ' if v_timer == 15 else ''}V:15s", callback_data="adm:ads_set_vt:15"),
-            InlineKeyboardButton(f"{'✅ ' if v_timer == 20 else ''}V:20s", callback_data="adm:ads_set_vt:20"),
+            InlineKeyboardButton(f"⏱ Verify Duration: {v_hours}h", callback_data="adm:ads_cycle_vh"),
+            InlineKeyboardButton("📡 Monetag Zone", callback_data="adm:ads_set_monetag"),
         ],
         [
             InlineKeyboardButton(f"{'✅ ' if timer_s == 0 else ''}File:0s", callback_data="adm:ads_set_t:0"),
@@ -199,7 +202,6 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
         ],
         [
             InlineKeyboardButton(f"🌱 New User Free: {'✅ ON' if grace_on else '❌ OFF'}", callback_data="adm:ads_toggle_grace"),
-            InlineKeyboardButton("📡 Monetag Zone", callback_data="adm:ads_set_monetag"),
             InlineKeyboardButton("⏱ Timings", callback_data="adm:ads_timings"),
         ],
         _stream_mode_row("adm:ads_stream_set", stream_mode),
@@ -397,7 +399,7 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
         f"📢 <b>Secondary Force-Sub:</b> <code>{len(sec_list)}</code> ch ({sec_tag})\n"
         f"👮 <b>Force-Sub Admins:</b> {fsub_admins} | 👑 <b>VIP Bypass:</b> {'✅ ON' if runtime_config.is_fsub_bypass_premium() else '❌ OFF'}\n\n"
         f"💰 <b>Ads Status:</b> {ads_status}\n"
-        f"🔐 <b>Monetag Verify ({runtime_config.get_verify_pass_hours()}h):</b> {'✅ ON' if runtime_config.is_verify_gate_enabled() else '❌ OFF'} (<code>{runtime_config.get_verify_timer_seconds()}s</code>)\n"
+        f"🔐 <b>Monetag Verify ({runtime_config.get_verify_pass_hours()}h):</b> {'✅ ON' if runtime_config.is_verify_gate_enabled() else '❌ OFF'}\n"
         f"📂 <b>OnlineMP4 File Gate:</b> {'✅ ON' if runtime_config.is_file_gate_enabled() else '❌ OFF'} (<code>{runtime_config.get_ads_timer_seconds()}s</code>) | "
         f"🔥 <b>Pop:</b> {'✅' if pop_on else '❌'}\n"
         f"👑 <b>Premium Sales:</b> {sales_lbl} | 📺 <b>Stream:</b> {stream_short}"
@@ -1172,12 +1174,13 @@ async def handle_pending_admin_message(
 
     if action == "monetag_zone":
         runtime_config.clear_pending_admin_input(bot_role, user.id)
-        val = "" if raw_text.lower() in ("off", "none", "clear", "0") else raw_text.strip()
-        fn = f"show_{val}" if val and val.isdigit() else ""
+        is_off = raw_text.lower() in ("off", "none", "clear", "0", "disable")
+        val = "off" if is_off else raw_text.strip()
+        fn = "off" if is_off else (f"show_{val}" if val.isdigit() else "")
         await runtime_config.update_runtime_config({"monetag_zone_id": val, "monetag_sdk_fn": fn})
         text, kb = _build_ads_view()
         await message.reply_text(
-            f"✅ Monetag Zone {'cleared' if not val else f'set to <code>{_html.escape(val)}</code>'}!\n\n{text}",
+            f"✅ Monetag Zone {'disabled' if is_off else f'set to <code>{_html.escape(val)}</code>'}!\n\n{text}",
             reply_markup=kb,
             parse_mode=ParseMode.HTML,
         )

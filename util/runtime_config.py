@@ -66,8 +66,8 @@ _DEFAULT_STATE: dict[str, Any] = {
     "player_fullscreen_ad_enabled": False,  # Optional Monetag ad on fullscreen/rotate click
     "player_download_ad_enabled": True,     # Monetag click ad when user taps Direct Download
     "dl_page_enabled": True,          # Route Direct Download via OnlineMP4 Adsterra DL page (/dl/...)
-    "monetag_zone_id": "",            # Monetag Telegram Mini App zone id (e.g. "12508981")
-    "monetag_sdk_fn": "",             # Monetag SDK callback (e.g. "show_12508981")
+    "monetag_zone_id": "12508981",    # Monetag Telegram Mini App zone id (e.g. "12508981", or "off")
+    "monetag_sdk_fn": "show_12508981",  # Monetag SDK callback (e.g. "show_12508981")
     "gate_base_url": "",              # e.g. "https://go.onlinemp4.com" (blank = fallback env/request)
     "auto_delete_seconds": None,      # None = fallback to env AUTO_DELETE_SECONDS
     "ad_head_script": "",             # <head> script (e.g. Popunder / Monetag MultiTag)
@@ -309,6 +309,14 @@ def _apply_doc(doc: dict[str, Any] | None) -> None:
             _STATE[key] = _clean_plans_list(val)
         elif key == "pay_methods":
             _STATE[key] = _clean_pay_methods(val)
+        elif key in ("monetag_zone_id", "monetag_sdk_fn"):
+            raw_m = str(val or "").strip()
+            if raw_m.lower() in ("off", "none", "disabled"):
+                _STATE[key] = "off"
+            elif raw_m:
+                _STATE[key] = raw_m
+            else:
+                _STATE[key] = default_val
         else:
             _STATE[key] = str(val or "").strip()
 
@@ -573,19 +581,22 @@ def is_miniapp_player_enabled() -> bool:
 
 def get_monetag_zone_id() -> str:
     val = str(_STATE.get("monetag_zone_id") or "").strip()
+    if val.lower() in ("off", "none", "disabled"):
+        return ""
     if not val:
         val = str(os.getenv("MONETAG_ZONE_ID") or "").strip()
-    return val
+    return val or "12508981"
 
 
 def get_monetag_sdk_fn() -> str:
+    zone = get_monetag_zone_id()
+    if not zone:
+        return ""
     val = str(_STATE.get("monetag_sdk_fn") or "").strip()
-    if not val:
+    if val.lower() in ("off", "none", "disabled") or not val:
         val = str(os.getenv("MONETAG_SDK_FN") or "").strip()
-    if not val:
-        zone = get_monetag_zone_id()
-        if zone and zone.isdigit():
-            return f"show_{zone}"
+    if not val and zone.isdigit():
+        return f"show_{zone}"
     return val
 
 

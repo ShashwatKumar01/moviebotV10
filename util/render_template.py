@@ -189,10 +189,10 @@ async def render_gate_page(
     else:
         include_ads = not is_grace_caller
 
-    timer_s = runtime_config.get_verify_timer_seconds() if gate_mode == "verify" else runtime_config.get_ads_timer_seconds()
+    timer_s = 0 if gate_mode == "verify" else runtime_config.get_ads_timer_seconds()
     verify_hours = runtime_config.get_verify_pass_hours()
     snippets = runtime_config.get_ad_snippets()
-    direct_link = snippets.get("ad_direct_link", "") if include_ads else ""
+    direct_link = snippets.get("ad_direct_link", "") if (include_ads and gate_mode == "file") else ""
 
     safe_bot = (file_bot_username or _resolve_file_bot_username() or "iMoviesMagic_Bot").strip().lstrip("@")
     instant_bot_url = ""
@@ -203,7 +203,8 @@ async def render_gate_page(
         prefix = "gv_" if gate_mode == "verify" else "go_"
         instant_bot_url = f"https://t.me/{safe_bot}?start={prefix}{unlock_id}"
     else:
-        # Even when timer_s == 0, keep Scroll Down + Tap to Generate File Link visible
+        # Monetag Verify unlocks automatically after SDK completes (0s server wait);
+        # OnlineMP4 File Gate enforces configured ads_timer_seconds.
         challenge_token = ad_gate.create_render_challenge(gate_token, timer_s)
 
     test_badge = (
@@ -221,14 +222,14 @@ async def render_gate_page(
 
     if gate_mode == "verify":
         badge_txt = f"{verify_hours}h Verification"
-        scroll_txt = "Scroll Down to Verify (2 Steps)"
-        gen_txt = f"Verify Now ({timer_s}s)"
-        unlock_txt = "Verified — Get File in Bot"
+        scroll_txt = "Verifying Access..."
+        gen_txt = "Verify Now"
+        unlock_txt = "Continue in Bot"
         notice_html = (
-            f"Just wait <strong>{timer_s}s</strong> below &bull; We won't ask again for "
+            f"We won't ask for verification again for the next "
             f"<strong>{verify_hours} hours</strong>. Your support keeps this bot free!"
         )
-        timer_hint_html = f'<i class="fa-regular fa-clock"></i> Verifying in <span class="sec">{timer_s}s</span> after tap'
+        timer_hint_html = '<i class="fa-solid fa-bolt"></i> Automatic verification'
     else:
         badge_txt = "Fast Direct Link"
         scroll_txt = "Scroll Down to Get File"
@@ -269,6 +270,7 @@ async def render_gate_page(
         monetag_fn = runtime_config.get_monetag_sdk_fn() if monetag_script else ""
         html_text = html_text.replace("{{MONETAG_HEAD_SCRIPT}}", monetag_script)
         html_text = html_text.replace("{{MONETAG_SDK_FN_JSON}}", json.dumps(monetag_fn))
+        html_text = html_text.replace("{{ADS_ON_JSON}}", json.dumps(bool(include_ads)))
         return html_text
 
     return inject_ad_slots(html_text, include_ads=include_ads)
