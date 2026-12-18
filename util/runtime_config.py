@@ -458,8 +458,6 @@ def get_verify_timer_seconds() -> int:
 
 
 def get_verify_pass_hours() -> int:
-    if get_ads_frequency() == "verify_24h":
-        return 24
     try:
         return max(1, min(168, int(_STATE.get("verify_pass_hours", 12))))
     except (TypeError, ValueError):
@@ -645,7 +643,7 @@ def get_ad_snippets() -> dict[str, str]:
 # =========================
 
 def _get_verify_ttl_seconds() -> int:
-    if is_verify_gate_enabled() or get_ads_frequency() in ("verify_12h", "verify_24h"):
+    if is_verify_gate_enabled():
         return get_verify_pass_hours() * 3600
     return 0
 
@@ -845,16 +843,11 @@ async def get_user_gate_requirement(
         if user_id and await is_fresh_grace_user(int(user_id)):
             return "none"
 
-    if not ignore_verify_pass and user_id:
-        need_verify = is_verify_gate_enabled() or get_ads_frequency() in ("verify_12h", "verify_24h")
-        if need_verify:
-            if not await has_active_verify_pass(int(user_id)):
-                return "verify"
-            # User holds a valid 12h/24h pass; only trigger quick file gate if file_gate_enabled & per_file mode
-            if get_ads_frequency() == "per_file" and is_file_gate_enabled():
-                return "file"
-            return "none"
+    if not ignore_verify_pass and user_id and is_verify_gate_enabled():
+        if not await has_active_verify_pass(int(user_id)):
+            return "verify"
 
+    # OnlineMP4 Adsterra Gate (Gate 2) is strictly per-file, never bypassed by 12h/24h verify passes
     return "file" if is_file_gate_enabled() else "none"
 
 

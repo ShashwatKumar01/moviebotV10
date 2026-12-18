@@ -212,7 +212,8 @@ async def render_gate_page(
         else ""
     )
 
-    with open("template/gate.html", mode="r", encoding="utf-8") as f:
+    template_path = "template/verify.html" if gate_mode == "verify" else "template/gate.html"
+    with open(template_path, mode="r", encoding="utf-8") as f:
         html_text = f.read()
 
     safe_name = _html.escape(file_name or "Media File Package")
@@ -221,7 +222,7 @@ async def render_gate_page(
     if gate_mode == "verify":
         badge_txt = f"{verify_hours}h Verification"
         scroll_txt = "Scroll Down to Verify (2 Steps)"
-        gen_txt = "Tap to Verify & Unlock 12 Hours"
+        gen_txt = f"Verify Now ({timer_s}s)"
         unlock_txt = "Verified — Get File in Bot"
         notice_html = (
             f"Just wait <strong>{timer_s}s</strong> below &bull; We won't ask again for "
@@ -247,6 +248,7 @@ async def render_gate_page(
     html_text = html_text.replace("{{FILE_SIZE}}", safe_size)
     html_text = html_text.replace("{{TEST_BADGE}}", test_badge)
     html_text = html_text.replace("{{GATE_BADGE_TEXT}}", badge_txt)
+    html_text = html_text.replace("{{VERIFY_HOURS}}", str(verify_hours))
     html_text = html_text.replace("{{SCROLL_BTN_TEXT}}", scroll_txt)
     html_text = html_text.replace("{{GENERATE_BTN_TEXT}}", gen_txt)
     html_text = html_text.replace("{{UNLOCK_BTN_TEXT}}", unlock_txt)
@@ -261,6 +263,13 @@ async def render_gate_page(
     html_text = html_text.replace("{{STEP_START_STYLE}}", "display: none;" if instant_bot_url else "")
     html_text = html_text.replace("{{UNLOCK_STYLE}}", "display: block;" if instant_bot_url else "display: none;")
     html_text = html_text.replace("{{INSTANT_BOT_HREF}}", _html.escape(instant_bot_url or "#"))
+
+    if gate_mode == "verify":
+        monetag_script = runtime_config.get_monetag_sdk_script() if include_ads else ""
+        monetag_fn = runtime_config.get_monetag_sdk_fn() if monetag_script else ""
+        html_text = html_text.replace("{{MONETAG_HEAD_SCRIPT}}", monetag_script)
+        html_text = html_text.replace("{{MONETAG_SDK_FN_JSON}}", json.dumps(monetag_fn))
+        return html_text
 
     return inject_ad_slots(html_text, include_ads=include_ads)
 

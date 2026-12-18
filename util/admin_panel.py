@@ -156,14 +156,16 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
     stream_mode, stream_short, _ = _stream_mode_meta()
     first_ad = runtime_config.get_player_first_ad_seconds()
     rep_ad = runtime_config.get_player_repeat_ad_seconds()
+    m_zone = runtime_config.get_monetag_zone_id() or "Not Set"
 
     text = (
         "💰 <b>Ads, Verification &amp; Mode Controls</b>\n\n"
         f"• <b>Master Ads:</b> {'✅ ON' if ads_on else '❌ OFF (Sab ads band — Adsterra + Monetag)'}\n"
         f"• <b>Audience:</b> {'🧪 Admin Test Only' if admin_only else '🌍 All Users (LIVE)'}\n"
         f"• <b>Popunder:</b> {'🔥 ON' if pop_on else '❌ OFF'} | <b>Web Banners:</b> {'✅ ON' if web_ads else '❌ OFF'}\n"
-        f"• <b>Step-1 Verify Gate ({v_hours}h):</b> {'✅ ON' if vgate_on else '❌ OFF'} (<code>{v_timer}s</code>)\n"
-        f"• <b>Step-2 Quick File Gate:</b> {'✅ ON' if fgate_on else '❌ OFF'} (<code>{timer_s}s</code>)\n"
+        f"• <b>Gate 1 — Monetag Verify ({v_hours}h):</b> {'✅ ON' if vgate_on else '❌ OFF'} (<code>{v_timer}s</code>)\n"
+        f"• <b>Gate 2 — OnlineMP4 Adsterra (Per File):</b> {'✅ ON' if fgate_on else '❌ OFF'} (<code>{timer_s}s</code>)\n"
+        f"• <b>Monetag Zone ID:</b> <code>{_html.escape(m_zone)}</code>\n"
         f"• <b>Fresh User Grace:</b> {'✅ ON' if grace_on else '❌ OFF'} "
         f"(First <code>{runtime_config.get_new_user_free_files()}</code> files / <code>{runtime_config.get_new_user_grace_hours()}h</code>)\n"
         f"• <b>Stream Monetag:</b> First <code>{_fmt_mins_or_secs(first_ad)}</code> → Repeat <code>{_fmt_mins_or_secs(rep_ad)}</code>\n"
@@ -180,8 +182,8 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
             InlineKeyboardButton(f"Web Banners: {'✅ ON' if web_ads else '❌ OFF'}", callback_data="adm:ads_toggle_web"),
         ],
         [
-            InlineKeyboardButton(f"🔐 12h Verify: {'✅ ON' if vgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_vgate"),
-            InlineKeyboardButton(f"⚡ File Gate: {'✅ ON' if fgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_fgate"),
+            InlineKeyboardButton(f"🔐 Monetag Verify: {'✅ ON' if vgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_vgate"),
+            InlineKeyboardButton(f"📂 OnlineMP4 Gate: {'✅ ON' if fgate_on else '❌ OFF'}", callback_data="adm:ads_toggle_fgate"),
         ],
         [
             InlineKeyboardButton(f"Verify: {v_hours}h", callback_data="adm:ads_cycle_vh"),
@@ -197,7 +199,8 @@ def _build_ads_view() -> tuple[str, InlineKeyboardMarkup]:
         ],
         [
             InlineKeyboardButton(f"🌱 New User Free: {'✅ ON' if grace_on else '❌ OFF'}", callback_data="adm:ads_toggle_grace"),
-            InlineKeyboardButton("⏱ Monetag & DL Timings", callback_data="adm:ads_timings"),
+            InlineKeyboardButton("📡 Monetag Zone", callback_data="adm:ads_set_monetag"),
+            InlineKeyboardButton("⏱ Timings", callback_data="adm:ads_timings"),
         ],
         _stream_mode_row("adm:ads_stream_set", stream_mode),
         [
@@ -394,8 +397,9 @@ def _build_home_view() -> tuple[str, InlineKeyboardMarkup]:
         f"📢 <b>Secondary Force-Sub:</b> <code>{len(sec_list)}</code> ch ({sec_tag})\n"
         f"👮 <b>Force-Sub Admins:</b> {fsub_admins} | 👑 <b>VIP Bypass:</b> {'✅ ON' if runtime_config.is_fsub_bypass_premium() else '❌ OFF'}\n\n"
         f"💰 <b>Ads Status:</b> {ads_status}\n"
-        f"🔐 <b>Verify Gate ({runtime_config.get_verify_pass_hours()}h):</b> {'✅ ON' if runtime_config.is_verify_gate_enabled() else '❌ OFF'} (<code>{runtime_config.get_verify_timer_seconds()}s</code>) | "
-        f"🔥 <b>Pop:</b> {'✅' if pop_on else '❌'} | ⏱ <b>File:</b> <code>{runtime_config.get_ads_timer_seconds()}s</code>\n"
+        f"🔐 <b>Monetag Verify ({runtime_config.get_verify_pass_hours()}h):</b> {'✅ ON' if runtime_config.is_verify_gate_enabled() else '❌ OFF'} (<code>{runtime_config.get_verify_timer_seconds()}s</code>)\n"
+        f"📂 <b>OnlineMP4 File Gate:</b> {'✅ ON' if runtime_config.is_file_gate_enabled() else '❌ OFF'} (<code>{runtime_config.get_ads_timer_seconds()}s</code>) | "
+        f"🔥 <b>Pop:</b> {'✅' if pop_on else '❌'}\n"
         f"👑 <b>Premium Sales:</b> {sales_lbl} | 📺 <b>Stream:</b> {stream_short}"
     )
 
@@ -831,6 +835,18 @@ async def handle_admin_callback(
         await _edit_or_send(query, text, kb)
         return
 
+    if data == "adm:ads_set_monetag":
+        runtime_config.set_pending_admin_input(bot_role, user.id, "monetag_zone", {})
+        await query.answer()
+        await _edit_or_send(
+            query,
+            "📡 <b>Set Monetag Mini App Zone ID</b>\n\n"
+            f"Current: <code>{_html.escape(runtime_config.get_monetag_zone_id() or 'Not Set')}</code>\n\n"
+            "Apna Monetag Zone ID bhejo (example: <code>12508981</code>) ya remove karne ke liye <code>off</code> bhejo:",
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data="adm:ads")]]),
+        )
+        return
+
     if data == "adm:ads_timings":
         await query.answer()
         text, kb = _build_timings_view()
@@ -1152,6 +1168,19 @@ async def handle_pending_admin_message(
             await message.reply_text(f"✅ Invite link updated.\n\n{text}", reply_markup=kb, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
         else:
             await message.reply_text("❌ Channel slot no longer exists.")
+        return True
+
+    if action == "monetag_zone":
+        runtime_config.clear_pending_admin_input(bot_role, user.id)
+        val = "" if raw_text.lower() in ("off", "none", "clear", "0") else raw_text.strip()
+        fn = f"show_{val}" if val and val.isdigit() else ""
+        await runtime_config.update_runtime_config({"monetag_zone_id": val, "monetag_sdk_fn": fn})
+        text, kb = _build_ads_view()
+        await message.reply_text(
+            f"✅ Monetag Zone {'cleared' if not val else f'set to <code>{_html.escape(val)}</code>'}!\n\n{text}",
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
         return True
 
     if action == "tm_custom":

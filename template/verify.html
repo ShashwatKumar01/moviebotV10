@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Verification | iMovies Magic</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    {{MONETAG_HEAD_SCRIPT}}
+    <style>
+        :root {
+            --bg-base: #070b14;
+            --bg-card: rgba(17, 24, 39, 0.92);
+            --border-subtle: rgba(255, 255, 255, 0.09);
+            --primary-gradient: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+            --success-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            --vip-gradient: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: radial-gradient(circle at top center, rgba(99, 102, 241, 0.16), transparent 55%), var(--bg-base);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 1.15rem 1rem 2rem;
+            -webkit-font-smoothing: antialiased;
+        }
+        .verify-shell {
+            width: 100%;
+            max-width: 470px;
+        }
+        .verify-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-subtle);
+            border-radius: 22px;
+            padding: 1.5rem 1.25rem;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        }
+        .badge-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.6rem;
+            margin-bottom: 1.1rem;
+            flex-wrap: wrap;
+        }
+        .status-chip {
+            font-size: 0.74rem;
+            font-weight: 700;
+            padding: 0.32rem 0.75rem;
+            border-radius: 999px;
+            background: rgba(16, 185, 129, 0.13);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.35);
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+        .pill.test {
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 0.25rem 0.6rem;
+            border-radius: 999px;
+            background: rgba(245, 158, 11, 0.15);
+            color: #fbbf24;
+            border: 1px solid rgba(245, 158, 11, 0.35);
+        }
+        .hero-head {
+            display: flex;
+            align-items: center;
+            gap: 0.9rem;
+            margin-bottom: 1rem;
+        }
+        .shield-box {
+            width: 48px;
+            height: 48px;
+            border-radius: 14px;
+            background: var(--primary-gradient);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            color: #fff;
+            flex-shrink: 0;
+            box-shadow: 0 8px 22px rgba(59, 130, 246, 0.4);
+        }
+        .hero-title {
+            font-size: 1.12rem;
+            font-weight: 800;
+            line-height: 1.3;
+        }
+        .hero-sub {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            margin-top: 0.18rem;
+        }
+        .file-box {
+            background: rgba(15, 23, 42, 0.75);
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            border-radius: 14px;
+            padding: 0.78rem 0.9rem;
+            margin-bottom: 1rem;
+        }
+        .file-name {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: #e2e8f0;
+            word-break: break-word;
+            line-height: 1.35;
+        }
+        .file-size {
+            font-size: 0.74rem;
+            color: var(--text-muted);
+            margin-top: 0.25rem;
+        }
+        .info-box {
+            background: rgba(59, 130, 246, 0.09);
+            border: 1px solid rgba(59, 130, 246, 0.25);
+            border-radius: 14px;
+            padding: 0.85rem 0.95rem;
+            font-size: 0.8rem;
+            line-height: 1.5;
+            color: #dbeafe;
+            margin-bottom: 1.1rem;
+        }
+        .info-box .hi {
+            margin-top: 0.45rem;
+            padding-top: 0.45rem;
+            border-top: 1px dashed rgba(147, 197, 253, 0.25);
+            color: #cbd5e1;
+        }
+        .action-btn {
+            width: 100%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.55rem;
+            padding: 0.95rem 1.15rem;
+            border: none;
+            border-radius: 14px;
+            font-family: inherit;
+            font-size: 0.95rem;
+            font-weight: 800;
+            color: #fff;
+            text-decoration: none;
+            cursor: pointer;
+            transition: transform 0.16s ease, box-shadow 0.2s ease;
+        }
+        .action-btn:active { transform: scale(0.985); }
+        .btn-verify {
+            background: var(--primary-gradient);
+            box-shadow: 0 10px 26px rgba(59, 130, 246, 0.38);
+        }
+        .btn-unlock {
+            background: var(--success-gradient);
+            box-shadow: 0 10px 26px rgba(16, 185, 129, 0.36);
+        }
+        .btn-vip {
+            margin-top: 0.72rem;
+            background: rgba(245, 158, 11, 0.14);
+            border: 1px solid rgba(245, 158, 11, 0.38);
+            color: #fcd34d;
+            font-size: 0.84rem;
+            padding: 0.76rem 1rem;
+        }
+        .progress-preview {
+            margin-top: 0.82rem;
+        }
+        .progress-track {
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.08);
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            background: var(--primary-gradient);
+            transition: width 0.2s linear;
+        }
+        .timer-caption {
+            margin-top: 0.45rem;
+            text-align: center;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            font-weight: 600;
+        }
+        .timer-caption .sec { color: #60a5fa; font-weight: 800; }
+        .error-text {
+            display: none;
+            margin-top: 0.8rem;
+            text-align: center;
+            font-size: 0.8rem;
+            color: #f87171;
+            font-weight: 600;
+        }
+        .foot-note {
+            margin-top: 1rem;
+            text-align: center;
+            font-size: 0.72rem;
+            color: var(--text-muted);
+        }
+    </style>
+</head>
+<body>
+    <main class="verify-shell">
+        <section class="verify-card">
+            <div class="badge-row">
+                <span class="status-chip"><i class="fa-solid fa-shield-check"></i> {{GATE_BADGE_TEXT}}</span>
+                {{TEST_BADGE}}
+            </div>
+
+            <div class="hero-head">
+                <div class="shield-box"><i class="fa-solid fa-lock-open"></i></div>
+                <div>
+                    <h1 class="hero-title">Quick Account Verification</h1>
+                    <p class="hero-sub">Unlock uninterrupted access for next {{VERIFY_HOURS}} hours</p>
+                </div>
+            </div>
+
+            <div class="file-box">
+                <div class="file-name">{{FILE_NAME}}</div>
+                <div class="file-size"><i class="fa-solid fa-hard-drive"></i> {{FILE_SIZE}}</div>
+            </div>
+
+            <div class="info-box">
+                <div>{{GATE_NOTICE_HTML}}</div>
+                <div class="hi">नीचे <b>Verify Now</b> दबाएँ और केवल <b>{{TIMER_SECONDS}} सेकंड</b> रुकें — अगले <b>{{VERIFY_HOURS}} घंटे</b> तक दोबारा वेरिफिकेशन नहीं आएगा ❤️</div>
+            </div>
+
+            <div id="stepStartBox" style="{{STEP_START_STYLE}}">
+                <button type="button" id="verifyBtn" class="action-btn btn-verify" onclick="startVerifyCountdown()">
+                    <i class="fa-solid fa-bolt"></i>
+                    <span>{{GENERATE_BTN_TEXT}}</span>
+                </button>
+                <div class="progress-preview">
+                    <div class="progress-track"><div class="progress-fill" style="width: 0%;"></div></div>
+                    <div class="timer-caption">{{TIMER_HINT_HTML}}</div>
+                </div>
+            </div>
+
+            <div id="timerBox" style="display: none;">
+                <button type="button" class="action-btn btn-verify" disabled style="opacity: 0.8; cursor: wait;">
+                    <i class="fa-solid fa-spinner fa-spin"></i>
+                    <span id="timerLabel">Verifying Access...</span>
+                </button>
+                <div class="progress-preview">
+                    <div class="progress-track"><div class="progress-fill" id="progressFill" style="width: 5%;"></div></div>
+                    <div class="timer-caption">Completing in <span class="sec" id="secLeft">{{TIMER_SECONDS}}s</span></div>
+                </div>
+            </div>
+
+            <div id="unlockBox" style="{{UNLOCK_STYLE}}">
+                <a id="botUnlockBtn" href="{{INSTANT_BOT_HREF}}" class="action-btn btn-unlock" onclick="return openBotAndClose(event);">
+                    <i class="fa-brands fa-telegram"></i>
+                    <span>{{UNLOCK_BTN_TEXT}}</span>
+                </a>
+            </div>
+
+            <a href="{{JOIN_PREMIUM_URL}}" class="action-btn btn-vip" onclick="return openBotAndClose(event, '{{JOIN_PREMIUM_URL}}');">
+                <i class="fa-solid fa-crown"></i>
+                <span>Skip All Ads — Join Premium VIP</span>
+            </a>
+
+            <div id="gateError" class="error-text"></div>
+        </section>
+
+        <p class="foot-note">Secured via Telegram • 1 Verification = {{VERIFY_HOURS}} Hours Ad-Free Pass</p>
+    </main>
+
+    <script>
+        const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+        if (tg) {
+            try { tg.ready(); tg.expand(); } catch (e) {}
+        }
+
+        const CHALLENGE_TOKEN = {{CHALLENGE_JSON}};
+        const TOTAL_WAIT = Number({{TIMER_SECONDS}}) || 0;
+        const INSTANT_BOT_URL = {{INSTANT_BOT_JSON}};
+        const MONETAG_SDK_FN = {{MONETAG_SDK_FN_JSON}};
+        let started = false;
+        let finalBotUrl = INSTANT_BOT_URL || '';
+
+        (function initVerifyPage() {
+            if (INSTANT_BOT_URL) {
+                showUnlocked(INSTANT_BOT_URL);
+            }
+        })();
+
+        function triggerMonetagVerifyAd() {
+            try {
+                if (MONETAG_SDK_FN && typeof window[MONETAG_SDK_FN] === 'function') {
+                    const p = window[MONETAG_SDK_FN]();
+                    if (p && typeof p.catch === 'function') {
+                        p.catch(() => {});
+                    }
+                    return true;
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        function showUnlocked(botUrl) {
+            finalBotUrl = botUrl;
+            document.getElementById('stepStartBox').style.display = 'none';
+            document.getElementById('timerBox').style.display = 'none';
+            const btn = document.getElementById('botUnlockBtn');
+            btn.href = botUrl;
+            document.getElementById('unlockBox').style.display = 'block';
+        }
+
+        function openBotAndClose(ev, overrideUrl) {
+            const targetUrl = overrideUrl || finalBotUrl || (document.getElementById('botUnlockBtn') && document.getElementById('botUnlockBtn').href);
+            if (!targetUrl || targetUrl === '#') return false;
+            if (tg && typeof tg.openTelegramLink === 'function' && /^https:\/\/t\.me\//i.test(targetUrl)) {
+                if (ev) ev.preventDefault();
+                try {
+                    tg.openTelegramLink(targetUrl);
+                    setTimeout(() => { try { tg.close(); } catch (e) {} }, 250);
+                } catch (e) {
+                    window.location.href = targetUrl;
+                }
+                return false;
+            }
+            return true;
+        }
+
+        function startVerifyCountdown() {
+            if (started) return;
+            started = true;
+
+            triggerMonetagVerifyAd();
+
+            document.getElementById('stepStartBox').style.display = 'none';
+            document.getElementById('timerBox').style.display = 'block';
+            document.getElementById('gateError').style.display = 'none';
+
+            if (!TOTAL_WAIT || TOTAL_WAIT <= 0) {
+                document.getElementById('progressFill').style.width = '100%';
+                document.getElementById('secLeft').textContent = '0s';
+                requestVerifyUnlock();
+                return;
+            }
+
+            let elapsedMs = 0;
+            const totalMs = Math.max(1, TOTAL_WAIT) * 1000;
+            const tickMs = 200;
+            const secEl = document.getElementById('secLeft');
+            const fillEl = document.getElementById('progressFill');
+
+            const timer = setInterval(() => {
+                elapsedMs += tickMs;
+                const pct = Math.min(100, (elapsedMs / totalMs) * 100);
+                fillEl.style.width = pct.toFixed(1) + '%';
+                const left = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
+                secEl.textContent = `${left}s`;
+
+                if (elapsedMs >= totalMs) {
+                    clearInterval(timer);
+                    document.getElementById('timerLabel').textContent = 'Finalizing 12h Verification...';
+                    requestVerifyUnlock();
+                }
+            }, tickMs);
+        }
+
+        async function requestVerifyUnlock() {
+            try {
+                const resp = await fetch('/api/gate-unlock', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ challenge: CHALLENGE_TOKEN })
+                });
+                const data = await resp.json();
+                if (resp.ok && data.ok && data.bot_url) {
+                    showUnlocked(data.bot_url);
+                    return;
+                }
+                if (data.wait_seconds && data.wait_seconds > 0) {
+                    setTimeout(requestVerifyUnlock, data.wait_seconds * 1000);
+                    return;
+                }
+                const errEl = document.getElementById('gateError');
+                errEl.textContent = data.error || 'Verification session expired. Please return to the bot and tap Verify again.';
+                errEl.style.display = 'block';
+                document.getElementById('timerBox').style.display = 'none';
+            } catch (err) {
+                const errEl = document.getElementById('gateError');
+                errEl.textContent = 'Network error. Tap retry below.';
+                errEl.style.display = 'block';
+                started = false;
+                document.getElementById('stepStartBox').style.display = 'block';
+                document.getElementById('verifyBtn').innerHTML = '<i class="fa-solid fa-rotate-right"></i><span>Retry Verification</span>';
+            }
+        }
+    </script>
+</body>
+</html>

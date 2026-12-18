@@ -1329,21 +1329,34 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=True)))
             self.assertTrue(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
 
-            # 24h verify pass & reset
-            run_sync(runtime_config.update_runtime_config({"ads_frequency": "verify_24h"}))
-            run_sync(runtime_config.grant_verify_pass(202))
-            self.assertFalse(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
-            run_sync(runtime_config.clear_all_verify_passes())
-            self.assertTrue(run_sync(runtime_config.should_gate_user_with_ads(202, admin_ids=admins, is_prime=False)))
-
-            # 2-Step Gate + 12h Verify + Fresh New User Grace check
-            run_sync(runtime_config.update_runtime_config({"ads_admin_only": False, "ads_frequency": "per_file"}))
+            # Gate 1 (12h Monetag Verify) and Gate 2 (Per-file OnlineMP4 Adsterra) are independent!
+            run_sync(runtime_config.update_runtime_config({
+                "ads_admin_only": False,
+                "verify_gate_enabled": True,
+                "file_gate_enabled": True,
+                "verify_pass_hours": 12,
+            }))
+            # 1) Both ON + no pass -> Gate 1 (verify)
             self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "verify")
+            # 2) Grant verify pass -> Gate 1 satisfied, Gate 2 (OnlineMP4 per-file) STILL active!
             run_sync(runtime_config.grant_verify_pass(202))
             self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "file")
+            # 3) Reset verify passes -> Gate 1 triggers again
+            run_sync(runtime_config.clear_all_verify_passes())
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "verify")
+            # 4) Turn OnlineMP4 File Gate OFF while Verify Gate is ON -> granted pass skips all gates for 12h
             run_sync(runtime_config.update_runtime_config({"file_gate_enabled": False}))
+            run_sync(runtime_config.grant_verify_pass(202))
             self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "none")
-            run_sync(runtime_config.update_runtime_config({"file_gate_enabled": True}))
+            # 5) Turn Monetag Verify Gate OFF while OnlineMP4 File Gate ON -> per-file OnlineMP4 only
+            run_sync(runtime_config.update_runtime_config({"verify_gate_enabled": False, "file_gate_enabled": True}))
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "file")
+            # 6) Both OFF -> no gate
+            run_sync(runtime_config.update_runtime_config({"verify_gate_enabled": False, "file_gate_enabled": False}))
+            self.assertEqual(run_sync(runtime_config.get_user_gate_requirement(202, admin_ids=admins, is_prime=False)), "none")
+            # Restore both ON for fresh-user grace test below
+            run_sync(runtime_config.update_runtime_config({"verify_gate_enabled": True, "file_gate_enabled": True}))
+            run_sync(runtime_config.clear_all_verify_passes())
 
             # Brand-new user gets 3 free files / 24h without verification or ads; existing users do not
             run_sync(runtime_config.register_new_user_grace(777, is_new_user=True))
@@ -1465,7 +1478,12 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertEqual(rem0, 0)
             self.assertEqual(gd0["v"], "ABC123FILEID")
 
-            # Step-1 Verification URL (/verify/...) renders 15s countdown + 12h verification prompt
+            # Step-1 Verification URL (/verify/...) renders dedicated Monetag Mini App page (NO OnlineMP4 / NO Adsterra)
+            run_sync(runtime_config.update_runtime_config({
+                "ads_enabled": True,
+                "monetag_zone_id": "12508981",
+                "monetag_sdk_fn": "show_12508981",
+            }))
             v_url = ad_gate.build_verify_url("file", "ABC123FILEID", file_bot_username="iMoviesMagic_Bot", user_id=101)
             self.assertTrue(v_url.startswith("https://onlinemp4.com/verify/"))
             v_tok = v_url.split("/verify/", 1)[1]
@@ -1476,6 +1494,10 @@ class TestAutoFilterCore(unittest.TestCase):
             ))
             self.assertIn("12 Hours", v_html)
             self.assertIn("15s", v_html)
+            self.assertIn("show_12508981", v_html)
+            self.assertNotIn("OnlineMP4", v_html)
+            self.assertNotIn("<script>pop()</script>", v_html)
+            self.assertNotIn("<div>TOP</div>", v_html)
 
             # Non-admin hitting a gate URL during Admin-Only Test Mode gets instant unlock without ads
             non_adm_url = ad_gate.build_gate_url("file", "ABC123FILEID", file_bot_username="iMoviesMagic_Bot", user_id=202)
@@ -1568,7 +1590,34 @@ class TestAutoFilterCore(unittest.TestCase):
             self.assertIn("adm:ads_toggle_master", ads_cbs)
             self.assertIn("adm:ads_toggle_aud", ads_cbs)
             self.assertIn("adm:ads_toggle_pop", ads_cbs)
+            self.assertIn("adm:ads_toggle_vgate", ads_cbs)
+            self.assertIn("adm:ads_toggle_fgate", ads_cbs)
+            self.assertIn("adm:ads_set_monetag", ads_cbs)
             self.assertNotIn("adm:codes", ads_cbs)
+
+            # Toggle Gate 1 (Monetag Verify) and Gate 2 (OnlineMP4 File Gate) independently via /admin
+            q_g = MockCallbackQuery()
+            q_g.from_user = SimpleNamespace(id=555)
+            q_g.answer = AsyncMock()
+            q_g.message = MagicMock()
+            q_g.message.edit_text = AsyncMock()
+            q_g.data = "adm:ads_toggle_vgate"
+            run_sync(admin_panel.handle_admin_callback(client, q_g, extra_admins={555}))
+            self.assertFalse(runtime_config.is_verify_gate_enabled())
+            q_g.data = "adm:ads_toggle_fgate"
+            run_sync(admin_panel.handle_admin_callback(client, q_g, extra_admins={555}))
+            self.assertFalse(runtime_config.is_file_gate_enabled())
+            q_g.data = "adm:ads_toggle_vgate"
+            run_sync(admin_panel.handle_admin_callback(client, q_g, extra_admins={555}))
+            q_g.data = "adm:ads_toggle_fgate"
+            run_sync(admin_panel.handle_admin_callback(client, q_g, extra_admins={555}))
+            self.assertTrue(runtime_config.is_verify_gate_enabled())
+            self.assertTrue(runtime_config.is_file_gate_enabled())
+
+            # File DM copyright warning must NOT include /premium prompt text
+            with open("plugins/commands.py", "r", encoding="utf-8") as cf:
+                cmd_src = cf.read()
+            self.assertNotIn("Tired of ads &amp; auto-delete", cmd_src)
 
             # Toggle Popunder OFF via /admin callback -> strips ad_head_script while keeping banners
             q_pop = MockCallbackQuery()

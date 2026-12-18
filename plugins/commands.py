@@ -5,7 +5,7 @@ import asyncio
 from Script import script
 from pyrogram import Client, filters, enums
 from pyrogram.errors import ChatAdminRequired, FloodWait
-from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 from database.ia_filterdb import Media, get_file_details, unpack_new_file_id
 from database.users_chats_db import db
 from info import *
@@ -56,15 +56,9 @@ async def _send_single_media_to_user(client, user_id: int, file_id: str, protect
         caption=f_caption,
         protect_content=protect,
     )
-    is_vip_user = await ad_gate.check_user_prime_safe(user_id)
-    prem_hint = (
-        "\n\n✨ <b>Tired of ads &amp; auto-delete?</b> Explore 👉 /premium Membership"
-        if (not is_vip_user and runtime_config.is_premium_sales_enabled())
-        else ""
-    )
     lzzz = await client.send_message(
         chat_id=user_id,
-        text="<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>" + prem_hint,
+        text="<b>⚠ <u>warning ⚠</u> </b>\n\n<b>ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>15 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜɪꜱ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
     )
     _schedule_single_file_cleanup(lazy_file, lzzz, file_id)
     await runtime_config.consume_fresh_grace_use(user_id)
@@ -110,15 +104,9 @@ async def _send_all_files_to_user(client, user_id: int, files, protect: bool = F
             "file_name": files1.file_name,
             "file_size": files1.file_size,
         })
-    is_vip_user = await ad_gate.check_user_prime_safe(user_id)
-    prem_hint = (
-        "\n\n✨ <b>Tired of ads &amp; auto-delete?</b> Explore 👉 /premium Membership"
-        if (not is_vip_user and runtime_config.is_premium_sales_enabled())
-        else ""
-    )
     k = await client.send_message(
         chat_id=user_id,
-        text="<b>❗️ <u>ɪᴍᴘᴏʀᴛᴀɴᴛ</u> ❗️</b>\n\n<b>ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>10 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>" + prem_hint,
+        text="<b>❗️ <u>ɪᴍᴘᴏʀᴛᴀɴᴛ</u> ❗️</b>\n\n<b>ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ</b> <b><u>10 ᴍɪɴᴜᴛᴇꜱ</u> </b><b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪꜱꜱᴜᴇꜱ).</b>\n\n<b><i>📌 ᴘʟᴇᴀꜱᴇ ꜰᴏʀᴡᴀʀᴅ ᴛʜᴇꜱᴇ ᴠɪᴅᴇᴏꜱ / ꜰɪʟᴇꜱ ᴛᴏ ꜱᴏᴍᴇᴡʜᴇʀᴇ ᴇʟꜱᴇ ᴀɴᴅ ꜱᴛᴀʀᴛ ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛʜᴇʀᴇ.</i></b>",
     )
 
     async def _auto_cleanup_all():
@@ -281,8 +269,13 @@ async def send_ad_gate_prompt(
             f"✅ पूरा होने पर अगले <b>{v_hours} घंटे</b> तक आपसे दोबारा वेरिफिकेशन नहीं मांगा जाएगा।\n"
             "❤️ <i>बॉट को हमेशा फ्री रखने के लिए आपका सहयोग ज़रूरी है!</i>"
         )
+        verify_btn = (
+            InlineKeyboardButton(f"✅ Verify Now ({v_timer}s)", web_app=WebAppInfo(url=verify_url))
+            if verify_url.startswith("https://")
+            else InlineKeyboardButton(f"✅ Verify Now ({v_timer}s)", url=verify_url)
+        )
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton(f"✅ Verify Now ({v_timer}s)", url=verify_url)],
+            [verify_btn],
             [InlineKeyboardButton("👑 Skip Ads Forever — Join Premium", callback_data="prem:home")],
         ])
         verify_banner = os.path.join(
@@ -511,14 +504,29 @@ async def start(client, message):
             )
             return await message.reply_text(err_msg)
         is_verify = pre == "gv" or tok.get("purpose") == "verify"
-        if is_verify or runtime_config.get_ads_frequency() in ("verify_12h", "verify_24h"):
+        if is_verify:
             await runtime_config.grant_verify_pass(message.from_user.id)
-            if is_verify:
-                hrs = runtime_config.get_verify_pass_hours()
+            hrs = runtime_config.get_verify_pass_hours()
+            next_gate = await ad_gate.get_gate_requirement_for_request(message.from_user.id, admin_ids=ADMINS)
+            if next_gate == "file" and str(tok.get("target_type") or "file") != "test":
                 await message.reply_text(
-                    f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>. Delivering your file now...",
+                    f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>.\n\n<i>Now tap below once to get your movie file link:</i>",
                     parse_mode=enums.ParseMode.HTML,
                 )
+                await send_ad_gate_prompt(
+                    client,
+                    message.from_user.id,
+                    message.from_user.mention,
+                    str(tok.get("target_type") or "file"),
+                    str(tok.get("target_id") or ""),
+                    protect=bool(tok.get("protect")),
+                    gate_mode="file",
+                )
+                return
+            await message.reply_text(
+                f"✅ <b>Verification Complete!</b>\n\nNo more verification will be asked for the next <b>{hrs} hours</b>. Delivering your file now...",
+                parse_mode=enums.ParseMode.HTML,
+            )
         await deliver_unlocked_token_payload(client, message, tok)
         return
 
