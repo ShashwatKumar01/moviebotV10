@@ -2030,6 +2030,11 @@ class TestAutoFilterCore(unittest.TestCase):
                     missing_vip = await get_missing_force_sub(MagicMock(), 999, cfg)
                     self.assertEqual(missing_vip, [])
 
+                prem_cap = premium_service._build_premium_home_caption("Tester", 999, None)
+                self.assertIn("100% Zero Ads", prem_cap)
+                self.assertNotIn("adsterra", prem_cap.lower())
+                self.assertNotIn("monetag", prem_cap.lower())
+
         asyncio.run(_exercise())
         premium_service._MEM_PAYMENTS.clear()
         runtime_config.reset_runtime_state_for_tests()

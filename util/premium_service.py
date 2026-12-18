@@ -781,7 +781,7 @@ def _build_premium_home_caption(user_name: str, user_id: int, expiry_dt: dt_mod.
         f"👋 <b>Hey {_html.escape(user_name)}!</b>\n\n"
         f"{status_block}\n"
         "💎 <b>Free vs 👑 Premium VIP Comparison:</b>\n"
-        "• 🚫 <b>100% Zero Ads:</b> Adsterra banners, Popunders &amp; Monetag completely OFF\n"
+        "• 🚫 <b>100% Zero Ads:</b> No banners, popups, or video ad breaks\n"
         "• ⚡ <b>No Verification / No Wait:</b> 12h verification &amp; 15s gates bypassed\n"
         "• 🔓 <b>No Force-Sub:</b> Direct access without joining channels\n"
         "• 🚀 <b>1-Click Direct Download:</b> Instant file save without ad redirect page\n"
