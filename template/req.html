@@ -574,14 +574,16 @@
                     <span id="compatTitle">iPhone / iOS Safari Notice</span>
                 </div>
                 <p class="ios-compat-desc" id="compatDesc">
-                    iOS Safari does not support <strong>.mkv</strong> video playback natively in the browser. Tap a player below to stream smoothly on iPhone/iPad:
+                    Please <strong>copy the stream link below</strong> (tap <strong>Copy Stream Link</strong> / <strong>Copy URL</strong>) and open it in an <strong>external browser</strong>, or tap a player below:
                 </p>
                 <div class="ios-compat-actions">
-                    <button class="ios-compat-btn outplayer" onclick="enableH264CompatFallback(getEffectiveCurrentTime(), true, 360)"><i class="fa-solid fa-wand-magic-sparkles"></i> Safe H.264 360p</button>
-                    <button class="ios-compat-btn vlc" onclick="openVLC()"><i class="fa-solid fa-cone"></i> Open in VLC</button>
-                    <button class="ios-compat-btn outplayer" onclick="openOutplayer()"><i class="fa-solid fa-play"></i> Outplayer</button>
-                    <button class="ios-compat-btn infuse" onclick="openMX()"><i class="fa-solid fa-film"></i> MX Player</button>
-                    <button class="ios-compat-btn dl" onclick="downloadFile()"><i class="fa-solid fa-download"></i> Download</button>
+                    <button type="button" class="ios-compat-btn dl" onclick="copyStreamLink()"><i class="fa-regular fa-copy"></i> Copy Stream Link</button>
+                    <button type="button" class="ios-compat-btn outplayer" onclick="openExternalWatch()"><i class="fa-solid fa-arrow-up-right-from-square"></i> Open in Browser</button>
+                    <button type="button" class="ios-compat-btn outplayer" onclick="enableH264CompatFallback(getEffectiveCurrentTime(), true, 360)"><i class="fa-solid fa-wand-magic-sparkles"></i> Safe H.264 360p</button>
+                    <button type="button" class="ios-compat-btn vlc" onclick="openVLC()"><i class="fa-solid fa-cone"></i> Open in VLC</button>
+                    <button type="button" class="ios-compat-btn outplayer" onclick="openOutplayer()"><i class="fa-solid fa-play"></i> Outplayer</button>
+                    <button type="button" class="ios-compat-btn infuse" onclick="openMX()"><i class="fa-solid fa-film"></i> MX Player</button>
+                    <button type="button" class="ios-compat-btn dl" onclick="downloadFile()"><i class="fa-solid fa-download"></i> Download</button>
                 </div>
             </div>
 
@@ -923,6 +925,13 @@
             return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
         }
 
+        function buildSafariFormatNotice(canFallbackH264 = true) {
+            const altPlayers = canFallbackH264
+                ? '<strong>Safe H.264 360p</strong>, <strong>Open in VLC</strong>, or <strong>Outplayer</strong>'
+                : '<strong>Open in VLC</strong>, <strong>Outplayer</strong>, or <strong>Download</strong>';
+            return `Please <strong>copy the stream link below</strong> (tap <strong>Copy Stream Link</strong> / <strong>Copy URL</strong>) and open it in an <strong>external browser</strong> (such as Chrome), or use ${altPlayers}.`;
+        }
+
         function showCompatBanner(customTitle, customDesc) {
             const banner = document.getElementById('iosCompatBanner');
             if (!banner) return;
@@ -1212,8 +1221,10 @@
 
             if (!canTranscode) {
                 showCompatBanner(
-                    isAppleWebKit ? 'Safari cannot play this container' : 'Black Video Screen? (HEVC / x265 Codec)',
-                    'Your browser cannot decode this video natively. Switch to another resolution in <strong>Options</strong> or tap <strong>Open in VLC</strong> / <strong>MX Player</strong>.'
+                    isAppleWebKit ? 'Safari Cannot Play This File Format' : 'Black Video Screen? (HEVC / x265 Codec)',
+                    isAppleWebKit
+                        ? buildSafariFormatNotice(false)
+                        : 'Your browser cannot decode this video natively. Switch to another resolution in <strong>Options</strong> or tap <strong>Open in VLC</strong> / <strong>MX Player</strong>.'
                 );
                 return;
             }
@@ -1245,7 +1256,9 @@
 
             showCompatBanner(
                 isAppleWebKit ? 'Safari Cannot Play This File Format' : 'Black Video Screen? (HEVC / x265 Codec)',
-                'Safari cannot decode this MKV/HEVC stream directly on the server right now. Tap <strong>Safe H.264 360p</strong> in Options, <strong>Open in VLC</strong> / <strong>Outplayer</strong>, or <strong>Direct Download</strong>.'
+                isAppleWebKit
+                    ? buildSafariFormatNotice(true)
+                    : 'Your browser cannot decode this HEVC/x265 stream natively. Tap <strong>Safe H.264 360p</strong> in Options, <strong>Open in VLC</strong> / <strong>MX Player</strong>, or <strong>Direct Download</strong>.'
             );
         }
 
@@ -1761,8 +1774,8 @@
                     enableIosHlsMode(0, 'copy', 480, false, 0);
                 } else {
                     showCompatBanner(
-                        'Safari cannot play .mkv natively',
-                        'Apple Safari cannot play <strong>.mkv</strong> containers directly. Tap <strong>Open in VLC</strong> or <strong>Outplayer</strong> below.'
+                        'Safari Cannot Play This File Format',
+                        buildSafariFormatNotice(false)
                     );
                 }
             }
@@ -1940,6 +1953,10 @@
                 return true;
             }
             return false;
+        }
+
+        function openExternalWatch() {
+            openExternalTarget(rawWatchUrl);
         }
 
         function openBrowserDlClick(ev) {
