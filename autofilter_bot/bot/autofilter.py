@@ -171,24 +171,42 @@ async def process_search_query(
 
     is_group = message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
 
-    # Immediate animated search feedback while query runs concurrently
-    loader = SearchLoader(client, message, query_text)
+    # Immediate search feedback while query runs concurrently (skip multi-edit animation spam in groups)
+    loader = SearchLoader(
+        client,
+        message,
+        query_text,
+        max_updates=0 if is_group else 3,
+        send_typing=not is_group,
+    )
     await loader.start()
 
     # 1. Search MongoDB files (exact match first; subtitle trimming enabled only for deep-links or explicit ':'/'-')
-    files, matched_query = await db.search_files_with_fallback(
-        query_text,
-        raw_query=raw_query.strip(),
-        max_results=200,
-        allow_subtitle_fallback=allow_subtitle_fallback,
-        target_year=target_year,
-    )
+    try:
+        files, matched_query = await db.search_files_with_fallback(
+            query_text,
+            raw_query=raw_query.strip(),
+            max_results=200,
+            allow_subtitle_fallback=allow_subtitle_fallback,
+            target_year=target_year,
+        )
+    except Exception as exc:
+        logger.warning("Primary search failed for %r: %s", query_text, exc)
+        try:
+            await loader.finish_with_text("⚠️ **Search is temporarily busy.** Please try again in a few seconds.")
+        except RPCError:
+            await loader.cleanup()
+        return
 
     if not files:
-        if is_group:
+        try:
+            sent = await loader.finish_with_text(format_primary_not_found_text(query_text))
+            if is_group and sent:
+                del_delay = min(config.auto_delete_seconds, 120) if config.auto_delete_seconds > 0 else 120
+                asyncio.create_task(_auto_delete_message(client, sent.chat.id, sent.id, del_delay))
+        except RPCError as exc:
+            logger.warning("Error sending not-found reply: %s", exc)
             await loader.cleanup()
-        else:
-            await loader.finish_with_text(format_primary_not_found_text(query_text))
         return
 
     grouped_list = group_files_by_title(files, matched_query)

@@ -13,6 +13,18 @@ from pyrogram.types import Message
 
 logger = logging.getLogger(__name__)
 
+
+def _extract_flood_wait_seconds(exc: Exception) -> int:
+    val = getattr(exc, "value", None)
+    if isinstance(val, (int, float)) and val > 0:
+        return min(int(val), 12)
+    msg = str(exc).upper()
+    if "FLOOD_WAIT" in msg:
+        digits = "".join(ch for ch in msg.split("FLOOD_WAIT")[-1][:12] if ch.isdigit())
+        if digits:
+            return min(max(1, int(digits)), 12)
+    return 0
+
 _SEARCH_STAGES: tuple[tuple[str, str, str], ...] = (
     ("🎬", "■■□□□□□□", "Scanning cinema vault..."),
     ("🍿", "■■■■□□□□", "Matching best prints & languages..."),
@@ -97,12 +109,14 @@ class SearchLoader:
         *,
         step_interval: float = 0.85,
         max_updates: int = 4,
+        send_typing: bool = True,
     ) -> None:
         self.client = client
         self.target_message = target_message
         self.query = query
         self.step_interval = step_interval
         self.max_updates = max_updates
+        self.send_typing = send_typing
         self.message: Message | None = None
         self._anim_task: asyncio.Task[None] | None = None
         self._stopped = False
@@ -111,7 +125,7 @@ class SearchLoader:
         """Send typing action + initial searching card and start non-blocking frame animation."""
         chat = getattr(self.target_message, "chat", None)
         chat_id = getattr(chat, "id", None)
-        if chat_id is not None:
+        if self.send_typing and chat_id is not None:
             try:
                 typing_action = getattr(getattr(enums, "ChatAction", None), "TYPING", "typing")
                 await self.client.send_chat_action(chat_id, typing_action)
@@ -131,7 +145,8 @@ class SearchLoader:
             self.message = None
             return None
 
-        self._anim_task = asyncio.create_task(self._animate_loop())
+        if self.max_updates > 0:
+            self._anim_task = asyncio.create_task(self._animate_loop())
         return self.message
 
     async def _animate_loop(self) -> None:
@@ -188,9 +203,24 @@ class SearchLoader:
             except RPCError as exc:
                 if "MESSAGE_NOT_MODIFIED" in str(exc).upper():
                     return self.message
+                wait_s = _extract_flood_wait_seconds(exc)
+                if wait_s > 0:
+                    await asyncio.sleep(wait_s + 0.2)
+                    try:
+                        edited = await self.message.edit_text(text=text, **kwargs)
+                        return edited or self.message
+                    except RPCError:
+                        pass
                 await self.cleanup()
 
-        return await self.target_message.reply_text(text=text, **kwargs)
+        try:
+            return await self.target_message.reply_text(text=text, **kwargs)
+        except RPCError as exc:
+            wait_s = _extract_flood_wait_seconds(exc)
+            if wait_s > 0:
+                await asyncio.sleep(wait_s + 0.2)
+                return await self.target_message.reply_text(text=text, **kwargs)
+            raise
 
     async def cleanup(self) -> None:
         """Stop animation and delete temporary loader message if still present."""

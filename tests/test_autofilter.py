@@ -54,10 +54,16 @@ class MockUserNotParticipant(MockRPCError):
 class MockChatAdminRequired(MockRPCError):
     pass
 
+class MockFloodWait(MockRPCError):
+    def __init__(self, value=1):
+        self.value = value
+        super().__init__(f"FLOOD_WAIT_{value}")
+
 mock_errors = MagicMock()
 mock_errors.RPCError = MockRPCError
 mock_errors.UserNotParticipant = MockUserNotParticipant
 mock_errors.ChatAdminRequired = MockChatAdminRequired
+mock_errors.FloodWait = MockFloodWait
 
 sys.modules["pyrogram"] = mock_pyrogram
 sys.modules["pyrogram.types"] = mock_types
@@ -1303,6 +1309,67 @@ class TestAutoFilterCore(unittest.TestCase):
         run_sync(loader2.cleanup())
         self.assertTrue(fake_task2.cancelled)
         loader_msg.delete.assert_awaited_once()
+
+        # Group mode (max_updates=0, send_typing=False) skips typing action & animation edits
+        client.send_chat_action.reset_mock()
+        loader_msg.edit_text.reset_mock()
+        loader_msg.delete.reset_mock()
+        target_msg.reply_text.reset_mock()
+        grp_loader = SearchLoader(client, target_msg, "Viswaram", max_updates=0, send_typing=False)
+        with patch("util.search_ui.asyncio.create_task") as ct_mock:
+            run_sync(grp_loader.start())
+            ct_mock.assert_not_called()
+        client.send_chat_action.assert_not_awaited()
+
+        # FloodWait during finish_with_text backs off and retries edit cleanly
+        from pyrogram.errors import FloodWait
+        fw_err = FloodWait(value=1)
+        loader_msg.edit_text = AsyncMock(side_effect=[fw_err, loader_msg])
+        with patch("util.search_ui.asyncio.sleep", new=AsyncMock(return_value=None)) as sl_mock:
+            out_fw = run_sync(grp_loader.finish_with_text("Recovered Card"))
+        self.assertIs(out_fw, loader_msg)
+        sl_mock.assert_awaited_once()
+
+        # Primary Bot replies with No files found even inside GROUP chats (never silent cleanup)
+        from pyrogram.enums import ChatType
+        from autofilter_bot.bot.autofilter import process_search_query
+        from autofilter_bot.config import Config
+
+        cfg = Config(
+            api_id=1, api_hash="x", bot_token="123:abc", file_bot_username="filebot",
+            database_uri="mongodb://localhost", database_name="db", collection_name="files",
+            admin_ids=frozenset(), log_channel=None, update_channel=None, public_channel=None,
+            library_channels=frozenset(), tmdb_api_key="", updates_channel_link="",
+            updates_channel_invite_link="", movie_group_1_url="", movie_group_2_url="",
+            auto_delete_seconds=300,
+        )
+        grp_msg = MagicMock()
+        grp_msg.id = 777
+        grp_msg.chat = SimpleNamespace(id=-100999, type=ChatType.GROUP, title="Movies Search Group")
+        grp_msg.from_user = SimpleNamespace(id=42, username="u", first_name="Sunny", is_bot=False)
+        grp_msg.sender_chat = None
+        sent_loader = MagicMock()
+        sent_loader.chat = grp_msg.chat
+        sent_loader.id = 778
+        sent_loader.edit_text = AsyncMock(return_value=sent_loader)
+        sent_loader.delete = AsyncMock()
+        grp_msg.reply_text = AsyncMock(return_value=sent_loader)
+
+        mock_db = MagicMock()
+        mock_db.is_known_user = AsyncMock(return_value=True)
+        mock_db.save_user = AsyncMock()
+        mock_db.search_files_with_fallback = AsyncMock(return_value=([], "lagna kallol marathi"))
+
+        del_coros = []
+        with patch("autofilter_bot.bot.autofilter.asyncio.create_task", side_effect=lambda c: (del_coros.append(c), fake_task2)[1]):
+            run_sync(process_search_query(client, grp_msg, "lagna kallol marathi", cfg, mock_db))
+        for c in del_coros:
+            c.close()
+
+        sent_loader.delete.assert_not_awaited()
+        sent_loader.edit_text.assert_awaited()
+        self.assertIn("No files found", sent_loader.edit_text.await_args.kwargs["text"])
+        self.assertEqual(len(del_coros), 1)
 
     def test_runtime_config_and_admin_only_ad_gating(self):
         from unittest.mock import AsyncMock, patch
